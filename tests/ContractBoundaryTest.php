@@ -19,7 +19,7 @@ final class ContractBoundaryTest extends TestCase
             $srcRoot . '/Output/CliOutputInterface.php',
         ];
 
-        foreach (['Contract', 'Input'] as $subDir) {
+        foreach (['Contract', 'Input', 'Command'] as $subDir) {
             $dir = $srcRoot . '/' . $subDir;
             $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir));
             foreach ($iterator as $file) {
@@ -39,6 +39,32 @@ final class ContractBoundaryTest extends TestCase
                 $contents,
                 sprintf('File "%s" must not reference Symfony\\Component\\Console.', $path),
             );
+        }
+    }
+
+    public function testApplicationAndModulePublicSignaturesDoNotLeakSymfonyTypes(): void
+    {
+        foreach ([\PhrameCms\Cli\CliApplication::class, \PhrameCms\Cli\CliModule::class] as $className) {
+            $reflection = new \ReflectionClass($className);
+            foreach ($reflection->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
+                $returnType = $method->getReturnType();
+                if ($returnType instanceof \ReflectionNamedType) {
+                    self::assertStringNotContainsString(
+                        'Symfony\\Component\\Console',
+                        $returnType->getName(),
+                    );
+                }
+
+                foreach ($method->getParameters() as $parameter) {
+                    $paramType = $parameter->getType();
+                    if ($paramType instanceof \ReflectionNamedType) {
+                        self::assertStringNotContainsString(
+                            'Symfony\\Component\\Console',
+                            $paramType->getName(),
+                        );
+                    }
+                }
+            }
         }
     }
 }

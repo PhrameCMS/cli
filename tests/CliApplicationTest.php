@@ -1,0 +1,834 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Cli\Tests;
+
+use Error;
+use InvalidArgumentException;
+use PHPUnit\Framework\TestCase;
+use PhrameCms\Cli\CliApplication;
+use PhrameCms\Cli\CliModule;
+use PhrameCms\Cli\Command\ModulesListCommand;
+use PhrameCms\Cli\Command\OpDescribeCommand;
+use PhrameCms\Cli\Command\OpListCommand;
+use PhrameCms\Cli\Command\OpRunCommand;
+use PhrameCms\Cli\Contract\CommandInterface;
+use PhrameCms\Cli\ExitCode;
+use PhrameCms\Cli\Input\CliInput;
+use PhrameCms\Cli\Output\CliOutputInterface;
+use PhrameCms\Core\Audit\InMemoryAuditLogger;
+use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Contract\ContainerBuilderInterface;
+use PhrameCms\Core\Contract\ModuleInterface;
+use PhrameCms\Core\Contract\OperationInterface;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
+use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Kernel;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\InMemoryIdempotencyStore;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationMetadata;
+use PhrameCms\Core\Operation\OperationRegistry;
+use PhrameCms\Core\Operation\OperationResult;
+use PhrameCms\Core\Schema\JsonSchemaValidator;
+use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
+use Psr\Container\ContainerInterface;
+use RuntimeException;
+use stdClass;
+
+final class CliApplicationTest extends TestCase
+{
+    public function testModulesListHumanAndJsonModes(): void
+    {
+        $depModule = new class implements ModuleInterface {
+            public function name(): string
+            {
+                return 'phrame.alpha';
+            }
+
+            public function dependencies(): array
+            {
+                return ['phrame.cli'];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void {}
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $cliModule = new CliModule();
+        $kernel = new Kernel([$cliModule, $depModule]);
+        $kernel->boot();
+
+        $app = new CliApplication([new ModulesListCommand($kernel)]);
+
+        $human = $this->runWithStreams($app, ['phrame', 'modules:list']);
+        self::assertSame(ExitCode::Ok, $human['exitCode']);
+        self::assertSame('', $human['stderr']);
+        self::assertStringContainsString('Name', $human['stdout']);
+        self::assertStringContainsString('Dependencies', $human['stdout']);
+        self::assertStringContainsString('Class', $human['stdout']);
+        self::assertStringContainsString('phrame.cli', $human['stdout']);
+        self::assertStringContainsString('-', $human['stdout']);
+        self::assertStringContainsString('phrame.alpha', $human['stdout']);
+        self::assertStringContainsString(CliModule::class, $human['stdout']);
+
+        $json = $this->runWithStreams($app, ['phrame', 'modules:list', '--json']);
+        self::assertSame(ExitCode::Ok, $json['exitCode']);
+        self::assertSame('', $json['stderr']);
+        $decoded = $this->assertValidJsonWithoutAnsi($json['stdout']);
+        self::assertCount(2, $decoded);
+        $first = $this->assertArrayItem($decoded, 0);
+        $second = $this->assertArrayItem($decoded, 1);
+        self::assertSame('phrame.cli', $first['name']);
+        self::assertSame([], $first['dependencies']);
+        self::assertSame(CliModule::class, $first['class']);
+        self::assertSame('phrame.alpha', $second['name']);
+        self::assertSame(['phrame.cli'], $second['dependencies']);
+    }
+
+    public function testModulesListAndOpListWhenEmpty(): void
+    {
+        $kernel = new Kernel([]);
+        $kernel->boot();
+        $registry = new OperationRegistry();
+
+        $app = new CliApplication([
+            new ModulesListCommand($kernel),
+            new OpListCommand($registry),
+        ]);
+
+        $modulesHuman = $this->runWithStreams($app, ['phrame', 'modules:list']);
+        self::assertSame(ExitCode::Ok, $modulesHuman['exitCode']);
+        self::assertStringContainsString('No modules registered.', $modulesHuman['stdout']);
+
+        $modulesJson = $this->runWithStreams($app, ['phrame', 'modules:list', '--json']);
+        self::assertSame(ExitCode::Ok, $modulesJson['exitCode']);
+        self::assertSame([], $this->assertValidJsonWithoutAnsi($modulesJson['stdout']));
+
+        $opsHuman = $this->runWithStreams($app, ['phrame', 'op:list']);
+        self::assertSame(ExitCode::Ok, $opsHuman['exitCode']);
+        self::assertStringContainsString('No operations registered.', $opsHuman['stdout']);
+
+        $opsJson = $this->runWithStreams($app, ['phrame', 'op:list', '--json']);
+        self::assertSame(ExitCode::Ok, $opsJson['exitCode']);
+        self::assertSame([], $this->assertValidJsonWithoutAnsi($opsJson['stdout']));
+    }
+
+    public function testOpListAndOpDescribeHumanAndJsonModes(): void
+    {
+        $registry = $this->createSampleRegistry();
+        $app = new CliApplication([
+            new OpListCommand($registry),
+            new OpDescribeCommand($registry),
+        ]);
+
+        $listHuman = $this->runWithStreams($app, ['phrame', 'op:list']);
+        self::assertSame(ExitCode::Ok, $listHuman['exitCode']);
+        self::assertStringContainsString('Name', $listHuman['stdout']);
+        self::assertStringContainsString('Description', $listHuman['stdout']);
+        self::assertStringContainsString('Permissions', $listHuman['stdout']);
+        self::assertStringContainsString('Mutates State', $listHuman['stdout']);
+        self::assertStringContainsString('Dry Run', $listHuman['stdout']);
+        self::assertStringContainsString('content.create', $listHuman['stdout']);
+        self::assertStringContainsString('content:write', $listHuman['stdout']);
+        self::assertStringContainsString('yes', $listHuman['stdout']);
+        self::assertStringContainsString('no', $listHuman['stdout']);
+        self::assertStringContainsString('-', $listHuman['stdout']);
+
+        $listJson = $this->runWithStreams($app, ['phrame', 'op:list', '--json']);
+        self::assertSame(ExitCode::Ok, $listJson['exitCode']);
+        $listDecoded = $this->assertValidJsonWithoutAnsi($listJson['stdout']);
+        self::assertCount(3, $listDecoded);
+        $firstOp = $this->assertArrayItem($listDecoded, 0);
+        self::assertSame('content.create', $firstOp['name']);
+        self::assertSame('Create content', $firstOp['description']);
+        self::assertTrue($firstOp['mutatesState']);
+        self::assertTrue($firstOp['supportsDryRun']);
+        self::assertSame(['content:write'], $firstOp['requiredPermissions']);
+
+        $describeHuman = $this->runWithStreams($app, ['phrame', 'op:describe', 'content.create']);
+        self::assertSame(ExitCode::Ok, $describeHuman['exitCode']);
+        self::assertStringContainsString('Operation: content.create', $describeHuman['stdout']);
+        self::assertStringContainsString('Description: Create content', $describeHuman['stdout']);
+        self::assertStringContainsString('Required Permissions: content:write', $describeHuman['stdout']);
+        self::assertStringContainsString('Mutates State: yes', $describeHuman['stdout']);
+        self::assertStringContainsString('Supports Dry Run: yes', $describeHuman['stdout']);
+        self::assertStringContainsString("Input Schema:\n{", $describeHuman['stdout']);
+        self::assertStringContainsString("Output Schema:\n{", $describeHuman['stdout']);
+        self::assertStringContainsString('https://example.com/title', $describeHuman['stdout']);
+
+        $describePublicHuman = $this->runWithStreams($app, ['phrame', 'op:describe', 'system.info']);
+        self::assertSame(ExitCode::Ok, $describePublicHuman['exitCode']);
+        self::assertStringContainsString('Required Permissions: none', $describePublicHuman['stdout']);
+        self::assertStringContainsString('Mutates State: no', $describePublicHuman['stdout']);
+        self::assertStringContainsString('Supports Dry Run: no', $describePublicHuman['stdout']);
+
+        $describeJson = $this->runWithStreams($app, ['phrame', 'op:describe', 'content.create', '--json']);
+        self::assertSame(ExitCode::Ok, $describeJson['exitCode']);
+        $describeDecoded = $this->assertValidJsonWithoutAnsi($describeJson['stdout']);
+        self::assertSame('content.create', $describeDecoded['name']);
+        self::assertSame('Create content', $describeDecoded['description']);
+        self::assertSame(['content:write'], $describeDecoded['requiredPermissions']);
+        self::assertArrayHasKey('inputSchema', $describeDecoded);
+        self::assertArrayHasKey('outputSchema', $describeDecoded);
+        self::assertTrue($describeDecoded['supportsDryRun']);
+        self::assertTrue($describeDecoded['mutatesState']);
+
+        $missingHuman = $this->runWithStreams($app, ['phrame', 'op:describe', 'missing.op']);
+        self::assertSame(ExitCode::NotFound, $missingHuman['exitCode']);
+        self::assertStringContainsString('missing.op', $missingHuman['stderr']);
+
+        $missingJson = $this->runWithStreams($app, ['phrame', 'op:describe', 'missing.op', '--json']);
+        self::assertSame(ExitCode::NotFound, $missingJson['exitCode']);
+        $missingDecoded = $this->assertValidJsonWithoutAnsi($missingJson['stdout']);
+        self::assertFalse($missingDecoded['ok']);
+        self::assertSame(4, $missingDecoded['exitCode']);
+        self::assertSame('not_found', $this->assertArrayItem($missingDecoded, 'error')['code']);
+    }
+
+    public function testOpRunExecutesThroughOperationBusAndPropagatesContextAndOptions(): void
+    {
+        $recorder = new stdClass();
+        $recorder->contexts = [];
+        $recorder->count = 0;
+
+        $op = new class ($recorder) implements OperationInterface {
+            public function __construct(
+                private stdClass $recorder,
+            ) {}
+
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: 'content.create',
+                    description: 'Create content item',
+                    inputSchema: [
+                        'type' => 'object',
+                        'required' => ['title'],
+                        'properties' => [
+                            'title' => ['type' => 'string'],
+                        ],
+                    ],
+                    outputSchema: [
+                        'type' => 'object',
+                        'properties' => [
+                            'id' => ['type' => 'integer'],
+                        ],
+                    ],
+                    requiredPermissions: ['content:write'],
+                    mutatesState: true,
+                    supportsDryRun: true,
+                );
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                /** @var list<ExecutionContext> $contexts */
+                $contexts = $this->recorder->contexts;
+                $contexts[] = $context;
+                $this->recorder->contexts = $contexts;
+
+                /** @var int $count */
+                $count = $this->recorder->count;
+                $this->recorder->count = $count + 1;
+
+                return new OperationResult(
+                    data: ['id' => 42, 'title' => $input['title']],
+                    dryRun: $context->dryRun,
+                    diff: $context->dryRun ? ['title' => ['from' => null, 'to' => $input['title']]] : null,
+                    target: 'content:42',
+                );
+            }
+        };
+
+        $auditLogger = new InMemoryAuditLogger();
+        $bus = new OperationBus(
+            registry: new OperationRegistry([$op]),
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: $auditLogger,
+            idempotencyStore: new InMemoryIdempotencyStore(),
+        );
+
+        $app = new CliApplication([new OpRunCommand($bus)]);
+
+        // Dry-run in human mode checks (dry-run), Target, Data, Diff, and trimmed scopes
+        $dryRunHuman = $this->runWithStreams($app, [
+            'phrame',
+            'op:run',
+            'content.create',
+            '--input={"title":"Human Dry"}',
+            '--dry-run',
+            '--scopes= content:write , , content:read ',
+        ]);
+        self::assertSame(ExitCode::Ok, $dryRunHuman['exitCode']);
+        self::assertStringContainsString('Operation "content.create" executed successfully (dry-run).', $dryRunHuman['stdout']);
+        self::assertStringContainsString('Target: content:42', $dryRunHuman['stdout']);
+        self::assertStringContainsString("Data: {\n", $dryRunHuman['stdout']);
+        self::assertStringContainsString("Diff: {\n", $dryRunHuman['stdout']);
+
+        // Dry-run with inline JSON input + actor options in --json mode
+        $dryRun = $this->runWithStreams($app, [
+            'phrame',
+            'op:run',
+            'content.create',
+            '--input={"title":"Hello World"}',
+            '--dry-run',
+            '--idempotency-key=idem-123',
+            '--actor-id=agent-7',
+            '--actor-type=agent',
+            '--scopes=content:write,content:read',
+            '--json',
+        ]);
+
+        self::assertSame(ExitCode::Ok, $dryRun['exitCode']);
+        self::assertSame('', $dryRun['stderr']);
+        $decodedDryRun = $this->assertValidJsonWithoutAnsi($dryRun['stdout']);
+        self::assertTrue($decodedDryRun['ok']);
+        self::assertSame('content.create', $decodedDryRun['operation']);
+        self::assertTrue($decodedDryRun['dryRun']);
+        self::assertSame('content:42', $decodedDryRun['target']);
+        self::assertSame(['id' => 42, 'title' => 'Hello World'], $decodedDryRun['data']);
+        self::assertNotNull($decodedDryRun['diff']);
+        self::assertArrayHasKey('beforeHash', $decodedDryRun);
+        self::assertArrayHasKey('afterHash', $decodedDryRun);
+        self::assertArrayHasKey('meta', $decodedDryRun);
+
+        /** @var list<ExecutionContext> $capturedContexts */
+        $capturedContexts = $recorder->contexts;
+        self::assertCount(2, $capturedContexts);
+        self::assertSame(['content:write', 'content:read'], $capturedContexts[0]->actor->scopes());
+        self::assertTrue($capturedContexts[1]->dryRun);
+        self::assertSame('idem-123', $capturedContexts[1]->idempotencyKey);
+        self::assertSame('agent-7', $capturedContexts[1]->actor->id());
+        self::assertSame(ActorType::Agent, $capturedContexts[1]->actor->type());
+        self::assertSame(['content:write', 'content:read'], $capturedContexts[1]->actor->scopes());
+        self::assertSame(32, strlen($capturedContexts[1]->correlationId));
+
+        // Live execution using --input-file + idempotency key deduplication
+        $tmpFile = tempnam(sys_get_temp_dir(), 'phrame_cli_test_');
+        self::assertIsString($tmpFile);
+        file_put_contents($tmpFile, '{"title":"From File"}');
+
+        try {
+            $firstLive = $this->runWithStreams($app, [
+                'phrame',
+                'op:run',
+                'content.create',
+                '--input-file=' . $tmpFile,
+                '--idempotency-key=live-key-1',
+                '--actor-id=user-1',
+            ]);
+            self::assertSame(ExitCode::Ok, $firstLive['exitCode']);
+            self::assertStringContainsString('Operation "content.create" executed successfully.', $firstLive['stdout']);
+            self::assertStringNotContainsString('(dry-run)', $firstLive['stdout']);
+            self::assertStringContainsString('Target: content:42', $firstLive['stdout']);
+            self::assertSame(3, $recorder->count);
+
+            $replayedLive = $this->runWithStreams($app, [
+                'phrame',
+                'op:run',
+                'content.create',
+                '--input-file=' . $tmpFile,
+                '--idempotency-key=live-key-1',
+                '--actor-id=user-1',
+                '--json',
+            ]);
+            self::assertSame(ExitCode::Ok, $replayedLive['exitCode']);
+            $replayedDecoded = $this->assertValidJsonWithoutAnsi($replayedLive['stdout']);
+            self::assertSame(['id' => 42, 'title' => 'From File'], $replayedDecoded['data']);
+            self::assertSame(3, $recorder->count);
+        } finally {
+            unlink($tmpFile);
+        }
+
+        self::assertCount(4, $auditLogger->all());
+    }
+
+    public function testHelpAndExitCodeMappingsAcrossAllErrorCategories(): void
+    {
+        $registry = $this->createSampleRegistry();
+
+        $denyDeletingPolicy = new class implements PolicyEnforcerInterface {
+            public function assertAllowed(ActorInterface $actor, string $operation, array $requiredPermissions, array $context = []): void
+            {
+                if ($operation === 'content.delete') {
+                    throw AuthorizationException::denied($actor->id(), $operation, $requiredPermissions);
+                }
+            }
+        };
+
+        $bus = new OperationBus(
+            registry: $registry,
+            policyEnforcer: $denyDeletingPolicy,
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new InMemoryAuditLogger(),
+        );
+
+        $explodingCommand = new class implements CommandInterface {
+            public function name(): string
+            {
+                return 'boom:fail';
+            }
+
+            public function description(): string
+            {
+                return 'Throws a runtime exception';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                throw new RuntimeException('Unexpected failure occurred');
+            }
+        };
+
+        $app = new CliApplication([
+            new OpListCommand($registry),
+            new OpDescribeCommand($registry),
+            new OpRunCommand($bus),
+            $explodingCommand,
+        ]);
+
+        // --help, list, and completion (human mode)
+        $help = $this->runWithStreams($app, ['phrame', 'op:run', '--help']);
+        self::assertSame(ExitCode::Ok, $help['exitCode']);
+        self::assertStringContainsString('op:run', $help['stdout']);
+        self::assertStringContainsString('--dry-run', $help['stdout']);
+        self::assertStringContainsString('--json', $help['stdout']);
+
+        $listBuiltIn = $this->runWithStreams($app, ['phrame', 'list']);
+        self::assertSame(ExitCode::Ok, $listBuiltIn['exitCode']);
+        self::assertStringContainsString('op:list', $listBuiltIn['stdout']);
+        self::assertStringContainsString('op:run', $listBuiltIn['stdout']);
+
+        $completion = $this->runWithStreams($app, ['phrame', 'completion', 'bash']);
+        self::assertSame(ExitCode::Ok, $completion['exitCode']);
+        self::assertStringContainsString('complete', $completion['stdout']);
+
+        // --json before command name works; --json in argv[0] or after '--' is not treated as --json flag; namespace-only command in --json mode still returns valid JSON
+        $jsonBeforeCmd = $this->runWithStreams($app, ['phrame', '--json', 'op:list']);
+        self::assertSame(ExitCode::Ok, $jsonBeforeCmd['exitCode']);
+        self::assertCount(3, $this->assertValidJsonWithoutAnsi($jsonBeforeCmd['stdout']));
+
+        $jsonInProgramName = $this->runWithStreams($app, ['--json', 'op:list']);
+        self::assertSame(ExitCode::Ok, $jsonInProgramName['exitCode']);
+        self::assertStringContainsString('content.create', $jsonInProgramName['stdout']);
+        self::assertStringContainsString('Name', $jsonInProgramName['stdout']);
+
+        $jsonAfterDoubleDash = $this->runWithStreams($app, ['phrame', 'op:describe', '--', '--json']);
+        self::assertSame(ExitCode::NotFound, $jsonAfterDoubleDash['exitCode']);
+        self::assertSame('', $jsonAfterDoubleDash['stdout']);
+        self::assertStringContainsString('Error [4]:', $jsonAfterDoubleDash['stderr']);
+
+        $namespaceInJson = $this->runWithStreams($app, ['phrame', 'op', '--json']);
+        self::assertSame(ExitCode::RuntimeError, $namespaceInJson['exitCode']);
+        $nsDecoded = $this->assertValidJsonWithoutAnsi($namespaceInJson['stdout']);
+        self::assertFalse($nsDecoded['ok']);
+        self::assertSame(1, $nsDecoded['exitCode']);
+        $nsError = $this->assertArrayItem($nsDecoded, 'error');
+        self::assertSame('runtime_error', $nsError['code']);
+        self::assertSame('cli_error', $nsError['type']);
+        self::assertSame('Command failed with exit code 1.', $nsError['message']);
+
+        // Empty operation name in op:describe / op:run and empty actor/idempotency/input-file options -> ExitCode 2
+        $emptyDescribe = $this->runWithStreams($app, ['phrame', 'op:describe', ' ', '--json']);
+        self::assertSame(ExitCode::ValidationError, $emptyDescribe['exitCode']);
+        $this->assertValidJsonWithoutAnsi($emptyDescribe['stdout']);
+
+        $emptyOpRun = $this->runWithStreams($app, ['phrame', 'op:run', ' ', '--json']);
+        self::assertSame(ExitCode::ValidationError, $emptyOpRun['exitCode']);
+        $this->assertValidJsonWithoutAnsi($emptyOpRun['stdout']);
+
+        $emptyActorId = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input={"title":"x"}', '--actor-id= ', '--json']);
+        self::assertSame(ExitCode::ValidationError, $emptyActorId['exitCode']);
+        $this->assertValidJsonWithoutAnsi($emptyActorId['stdout']);
+
+        $emptyIdemKey = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input={"title":"x"}', '--idempotency-key= ', '--json']);
+        self::assertSame(ExitCode::ValidationError, $emptyIdemKey['exitCode']);
+        $this->assertValidJsonWithoutAnsi($emptyIdemKey['stdout']);
+
+        $emptyInputFile = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input-file= ', '--json']);
+        self::assertSame(ExitCode::ValidationError, $emptyInputFile['exitCode']);
+        $this->assertValidJsonWithoutAnsi($emptyInputFile['stdout']);
+
+        // Object JSON with string keys (including numeric string key alongside non-numeric key) succeeds; JSON array '[]' is rejected
+        $numericKeyInput = $this->runWithStreams($app, ['phrame', 'op:run', 'system.info', '--input={"0":"ok","name":"x"}', '--json']);
+        self::assertSame(ExitCode::Ok, $numericKeyInput['exitCode']);
+        $this->assertValidJsonWithoutAnsi($numericKeyInput['stdout']);
+
+        $emptyArrayJson = $this->runWithStreams($app, ['phrame', 'op:run', 'system.info', '--input=[]', '--json']);
+        self::assertSame(ExitCode::ValidationError, $emptyArrayJson['exitCode']);
+        $emptyArrayDecoded = $this->assertValidJsonWithoutAnsi($emptyArrayJson['stdout']);
+        $emptyArrayError = $this->assertArrayItem($emptyArrayDecoded, 'error');
+        self::assertSame('validation_error', $emptyArrayError['code']);
+        self::assertSame('Operation input JSON must decode to a JSON object.', $emptyArrayError['message']);
+
+        // Command throwing \Error is caught cleanly when catchErrors(false) is configured
+        $errorCommand = new class implements CommandInterface {
+            public function name(): string
+            {
+                return 'boom:error';
+            }
+
+            public function description(): string
+            {
+                return 'Throws an Error';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                throw new Error('Fatal PHP error');
+            }
+        };
+        $app->register($errorCommand);
+        $fatalErr = $this->runWithStreams($app, ['phrame', 'boom:error', '--json']);
+        self::assertSame(ExitCode::RuntimeError, $fatalErr['exitCode']);
+        $fatalDecoded = $this->assertValidJsonWithoutAnsi($fatalErr['stdout']);
+        $fatalErrObj = $this->assertArrayItem($fatalDecoded, 'error');
+        self::assertSame(Error::class, $fatalErrObj['type']);
+        self::assertSame('Fatal PHP error', $fatalErrObj['message']);
+
+        // ExitCode 2: dry-run on an operation that does not support dry-run
+        $allowAllBus = new OperationBus(
+            registry: $registry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new InMemoryAuditLogger(),
+        );
+        $allowAllApp = new CliApplication([new OpRunCommand($allowAllBus)]);
+        $unsupportedDryRun = $this->runWithStreams($allowAllApp, ['phrame', 'op:run', 'content.delete', '--dry-run', '--json']);
+        self::assertSame(ExitCode::ValidationError, $unsupportedDryRun['exitCode']);
+        $this->assertValidJsonWithoutAnsi($unsupportedDryRun['stdout']);
+
+        // ExitCode 2: schema validation failure
+        $schemaErr = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input={}', '--json']);
+        self::assertSame(ExitCode::ValidationError, $schemaErr['exitCode']);
+        $schemaDecoded = $this->assertValidJsonWithoutAnsi($schemaErr['stdout']);
+        self::assertFalse($schemaDecoded['ok']);
+        self::assertSame(2, $schemaDecoded['exitCode']);
+        $schemaErrorObj = $this->assertArrayItem($schemaDecoded, 'error');
+        self::assertSame('validation_error', $schemaErrorObj['code']);
+        self::assertArrayHasKey('validation', $schemaErrorObj);
+
+        // ExitCode 2: bad CLI option (Symfony runtime/option parsing error)
+        $badOptHuman = $this->runWithStreams($app, ['phrame', 'op:list', '--nonexistent-flag']);
+        self::assertSame(ExitCode::ValidationError, $badOptHuman['exitCode']);
+        self::assertSame('', $badOptHuman['stdout']);
+        self::assertStringContainsString('Error [2]:', $badOptHuman['stderr']);
+
+        $badOptJson = $this->runWithStreams($app, ['phrame', 'op:list', '--nonexistent-flag', '--json']);
+        self::assertSame(ExitCode::ValidationError, $badOptJson['exitCode']);
+        $badOptDecoded = $this->assertValidJsonWithoutAnsi($badOptJson['stdout']);
+        self::assertFalse($badOptDecoded['ok']);
+        self::assertSame(2, $badOptDecoded['exitCode']);
+
+        // ExitCode 2: invalid JSON input / invalid actor type / mutually exclusive options
+        $badJsonInput = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input={invalid', '--json']);
+        self::assertSame(ExitCode::ValidationError, $badJsonInput['exitCode']);
+        $this->assertValidJsonWithoutAnsi($badJsonInput['stdout']);
+
+        $bothInputs = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input={}', '--input-file=/tmp/x.json', '--json']);
+        self::assertSame(ExitCode::ValidationError, $bothInputs['exitCode']);
+        $this->assertValidJsonWithoutAnsi($bothInputs['stdout']);
+
+        $missingInputFile = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input-file=/nonexistent/phrame-cli-missing.json', '--json']);
+        self::assertSame(ExitCode::ValidationError, $missingInputFile['exitCode']);
+        $this->assertValidJsonWithoutAnsi($missingInputFile['stdout']);
+
+        $invalidActorType = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input={"title":"x"}', '--actor-type=robot', '--json']);
+        self::assertSame(ExitCode::ValidationError, $invalidActorType['exitCode']);
+        $this->assertValidJsonWithoutAnsi($invalidActorType['stdout']);
+
+        $nonObjectJson = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input=[1,2]', '--json']);
+        self::assertSame(ExitCode::ValidationError, $nonObjectJson['exitCode']);
+        $this->assertValidJsonWithoutAnsi($nonObjectJson['stdout']);
+
+        // ExitCode 3: authorization denied
+        $authHuman = $this->runWithStreams($app, ['phrame', 'op:run', 'content.delete']);
+        self::assertSame(ExitCode::AuthorizationDenied, $authHuman['exitCode']);
+        self::assertStringContainsString('Error [3]:', $authHuman['stderr']);
+
+        $authJson = $this->runWithStreams($app, ['phrame', 'op:run', 'content.delete', '--json']);
+        self::assertSame(ExitCode::AuthorizationDenied, $authJson['exitCode']);
+        $authDecoded = $this->assertValidJsonWithoutAnsi($authJson['stdout']);
+        self::assertFalse($authDecoded['ok']);
+        self::assertSame(3, $authDecoded['exitCode']);
+        $authErrorObj = $this->assertArrayItem($authDecoded, 'error');
+        self::assertSame('authorization_denied', $authErrorObj['code']);
+        self::assertSame(['content:delete'], $authErrorObj['requiredPermissions']);
+
+        // ExitCode 4: unknown operation & unknown CLI command
+        $unknownOp = $this->runWithStreams($app, ['phrame', 'op:run', 'unknown.op', '--json']);
+        self::assertSame(ExitCode::NotFound, $unknownOp['exitCode']);
+        $unknownOpDecoded = $this->assertValidJsonWithoutAnsi($unknownOp['stdout']);
+        self::assertSame(4, $unknownOpDecoded['exitCode']);
+        self::assertSame('not_found', $this->assertArrayItem($unknownOpDecoded, 'error')['code']);
+
+        $unknownCmd = $this->runWithStreams($app, ['phrame', 'does:not:exist', '--json']);
+        self::assertSame(ExitCode::NotFound, $unknownCmd['exitCode']);
+        $unknownCmdDecoded = $this->assertValidJsonWithoutAnsi($unknownCmd['stdout']);
+        self::assertSame(4, $unknownCmdDecoded['exitCode']);
+        self::assertSame('not_found', $this->assertArrayItem($unknownCmdDecoded, 'error')['code']);
+
+        // ExitCode 1: runtime exception
+        $runtimeHuman = $this->runWithStreams($app, ['phrame', 'boom:fail']);
+        self::assertSame(ExitCode::RuntimeError, $runtimeHuman['exitCode']);
+        self::assertStringContainsString('Error [1]: Unexpected failure occurred', $runtimeHuman['stderr']);
+
+        $runtimeJson = $this->runWithStreams($app, ['phrame', 'boom:fail', '--json']);
+        self::assertSame(ExitCode::RuntimeError, $runtimeJson['exitCode']);
+        $runtimeDecoded = $this->assertValidJsonWithoutAnsi($runtimeJson['stdout']);
+        self::assertFalse($runtimeDecoded['ok']);
+        self::assertSame(1, $runtimeDecoded['exitCode']);
+        self::assertSame('runtime_error', $this->assertArrayItem($runtimeDecoded, 'error')['code']);
+    }
+
+    public function testSingleAlternativeUnknownCommandInJsonAndNonInteractiveHumanMode(): void
+    {
+        $kernel = new Kernel([new CliModule()]);
+        $kernel->boot();
+
+        $app = new CliApplication([new ModulesListCommand($kernel)]);
+
+        $typoJson = $this->runWithStreams($app, ['phrame', 'modules:list_typo', '--json']);
+        self::assertSame(ExitCode::NotFound, $typoJson['exitCode']);
+        self::assertSame('', $typoJson['stderr']);
+        $decoded = $this->assertValidJsonWithoutAnsi($typoJson['stdout']);
+        self::assertFalse($decoded['ok']);
+        self::assertSame(4, $decoded['exitCode']);
+        $error = $this->assertArrayItem($decoded, 'error');
+        self::assertSame('not_found', $error['code']);
+        self::assertIsString($error['message']);
+        self::assertStringContainsString('modules:list_typo', $error['message']);
+
+        $typoHuman = $this->runWithStreams($app, ['phrame', 'modules:list_typo', '--no-interaction']);
+        self::assertSame(ExitCode::NotFound, $typoHuman['exitCode']);
+        self::assertSame('', $typoHuman['stdout']);
+        self::assertStringContainsString('Error [4]:', $typoHuman['stderr']);
+
+        $validHuman = $this->runWithStreams($app, ['phrame', 'modules:list']);
+        self::assertSame(ExitCode::Ok, $validHuman['exitCode']);
+        self::assertStringContainsString('phrame.cli', $validHuman['stdout']);
+    }
+
+    public function testOpRunDecodesNestedObjectsAsAssociativeArraysAndAcceptsSingleNumericKeyObject(): void
+    {
+        $echoOp = new class implements OperationInterface {
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: 'echo.input',
+                    description: 'Echoes input array',
+                    inputSchema: [],
+                    outputSchema: ['type' => 'object'],
+                    requiredPermissions: [],
+                    mutatesState: false,
+                    supportsDryRun: false,
+                );
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                return new OperationResult(data: [
+                    'nestedIsArray' => isset($input['nested']) ? is_array($input['nested']) : null,
+                    'input' => $input,
+                ]);
+            }
+        };
+
+        $bus = new OperationBus(
+            registry: new OperationRegistry([$echoOp]),
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new InMemoryAuditLogger(),
+        );
+
+        $app = new CliApplication([new OpRunCommand($bus)]);
+
+        $singleNumeric = $this->runWithStreams($app, ['phrame', 'op:run', 'echo.input', '--input={"0":"ok"}', '--json']);
+        self::assertSame(ExitCode::Ok, $singleNumeric['exitCode']);
+        $singleNumericDecoded = $this->assertValidJsonWithoutAnsi($singleNumeric['stdout']);
+        $singleNumericData = $this->assertArrayItem($singleNumericDecoded, 'data');
+        self::assertNull($singleNumericData['nestedIsArray']);
+        self::assertSame(['0' => 'ok'], $singleNumericData['input']);
+
+        $ok = $this->runWithStreams($app, ['phrame', 'op:run', 'echo.input', '--input={"0":"ok","nested":{"a":1}}', '--json']);
+        self::assertSame(ExitCode::Ok, $ok['exitCode']);
+        $decoded = $this->assertValidJsonWithoutAnsi($ok['stdout']);
+        $okData = $this->assertArrayItem($decoded, 'data');
+        self::assertTrue($okData['nestedIsArray']);
+        self::assertSame(['0' => 'ok', 'nested' => ['a' => 1]], $okData['input']);
+
+        $rejected = $this->runWithStreams($app, ['phrame', 'op:run', 'echo.input', '--input=[]', '--json']);
+        self::assertSame(ExitCode::ValidationError, $rejected['exitCode']);
+        $rejectedDecoded = $this->assertValidJsonWithoutAnsi($rejected['stdout']);
+        $rejectedError = $this->assertArrayItem($rejectedDecoded, 'error');
+        self::assertSame('validation_error', $rejectedError['code']);
+        self::assertSame('Operation input JSON must decode to a JSON object.', $rejectedError['message']);
+    }
+
+    public function testRejectsInvalidCommandOrStreams(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        /** @phpstan-ignore argument.type */
+        new CliApplication(['not-a-command']);
+    }
+
+    public function testRejectsInvalidStdoutStream(): void
+    {
+        $app = new CliApplication();
+
+        $this->expectException(InvalidArgumentException::class);
+        /** @phpstan-ignore argument.type */
+        $app->run(['phrame', 'list'], 'not-a-stream');
+    }
+
+    /**
+     * @param list<string> $argv
+     *
+     * @return array{exitCode: ExitCode, stdout: string, stderr: string}
+     */
+    private function runWithStreams(CliApplication $app, array $argv): array
+    {
+        $stdout = fopen('php://memory', 'r+b');
+        $stderr = fopen('php://memory', 'r+b');
+        self::assertIsResource($stdout);
+        self::assertIsResource($stderr);
+
+        $exitCode = $app->run($argv, $stdout, $stderr);
+
+        rewind($stdout);
+        rewind($stderr);
+
+        return [
+            'exitCode' => $exitCode,
+            'stdout' => (string) stream_get_contents($stdout),
+            'stderr' => (string) stream_get_contents($stderr),
+        ];
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private function assertValidJsonWithoutAnsi(string $stdout): array
+    {
+        self::assertStringNotContainsString("\e", $stdout);
+        self::assertStringNotContainsString("\x1b", $stdout);
+
+        $decoded = json_decode($stdout, true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($decoded);
+
+        return $decoded;
+    }
+
+    /**
+     * @param array<array-key, mixed> $data
+     *
+     * @return array<array-key, mixed>
+     */
+    private function assertArrayItem(array $data, int|string $key): array
+    {
+        self::assertArrayHasKey($key, $data);
+        $item = $data[$key];
+        self::assertIsArray($item);
+
+        return $item;
+    }
+
+    private function createSampleRegistry(): OperationRegistry
+    {
+        $createOp = new class implements OperationInterface {
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: 'content.create',
+                    description: 'Create content',
+                    inputSchema: [
+                        'type' => 'object',
+                        'required' => ['title'],
+                        'properties' => [
+                            'title' => ['type' => 'string', 'description' => 'https://example.com/title'],
+                        ],
+                    ],
+                    outputSchema: [
+                        'type' => 'object',
+                        'properties' => ['id' => ['type' => 'integer', 'description' => 'https://example.com/id']],
+                    ],
+                    requiredPermissions: ['content:write'],
+                    mutatesState: true,
+                    supportsDryRun: true,
+                );
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                return new OperationResult(data: ['id' => 1]);
+            }
+        };
+
+        $deleteOp = new class implements OperationInterface {
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: 'content.delete',
+                    description: 'Delete content',
+                    inputSchema: ['type' => 'object'],
+                    outputSchema: ['type' => 'object'],
+                    requiredPermissions: ['content:delete'],
+                    mutatesState: true,
+                    supportsDryRun: false,
+                );
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                return new OperationResult();
+            }
+        };
+
+        $infoOp = new class implements OperationInterface {
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: 'system.info',
+                    description: 'System info',
+                    inputSchema: ['type' => 'object'],
+                    outputSchema: ['type' => 'object'],
+                    requiredPermissions: [],
+                    mutatesState: false,
+                    supportsDryRun: false,
+                );
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                return new OperationResult(data: ['status' => 'ok']);
+            }
+        };
+
+        return new OperationRegistry([$createOp, $deleteOp, $infoOp]);
+    }
+}
