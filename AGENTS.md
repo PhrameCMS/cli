@@ -8,13 +8,15 @@
 ## Strict Boundaries (Non-Goals)
 - No duplicated business logic — delegate domain actions to Core's `OperationBus`
 - When `--json` is passed, stdout MUST contain strictly valid JSON (no stray banners or warnings)
+- **Hexagonal / Anti-Corruption Layer**: `symfony/console` (`^7.2 || ^8.0`) is strictly an internal engine inside `PhrameCms\Cli\Bridge\*` / `CliApplication`. `Symfony\Component\Console\*` types MUST NEVER appear in `PhrameCms\Cli\Contract\*`, `PhrameCms\Cli\Input\*`, or `PhrameCms\Cli\Output\CliOutputInterface`.
 
 ## Dependencies (Early `0.x` Forgejo VCS)
 - `phramecms/core` via `https://git.itsup.dk/PhrameCMS/core.git`
+- `symfony/console` (`^7.2 || ^8.0`, strictly encapsulated behind `PhrameCms\Cli\Contract\*`)
 
 ## Coding Standards
 - PHP `^8.5`, `declare(strict_types=1);` in every PHP file.
-- PSR-4 namespace: `Phrame\Cli\` -> `src/`, tests: `Phrame\Cli\Tests\` -> `tests/`.
+- PSR-4 namespace: `PhrameCms\Cli\` -> `src/`, tests: `PhrameCms\Cli\Tests\` -> `tests/`.
 - Document and test deterministic exit codes (`0` OK, `2` validation, `3` auth denied, `4` not found, `1` runtime error).
 
 ## Workflow & Verification
