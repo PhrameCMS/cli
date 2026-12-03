@@ -2,7 +2,7 @@
 
 Structured, JSON-capable command-line module for **PhrameCMS**, built equally for human developers, CI/CD pipelines, and shell-based AI agents.
 
-`phramecms/cli` provides `CliModule` (`phrame.cli`) and `CliApplication`, wrapping `symfony/console` behind a vendor-neutral contract layer (`PhrameCms\Cli\Contract\*`, `PhrameCms\Cli\Input\*`, `PhrameCms\Cli\Output\CliOutputInterface`). In a PhrameCMS project based on [`phramecms/skeleton`](https://git.itsup.dk/PhrameCMS/skeleton), commands are invoked via `bin/phrame`.
+`phramecms/cli` provides `CliModule` (`phrame.cli`) and `CliApplication`, wrapping `symfony/console` behind a vendor-neutral contract layer (`PhrameCms\Cli\Contract\*`, `PhrameCms\Cli\Input\*`, `PhrameCms\Cli\Output\CliOutputInterface`). In a PhrameCMS project based on [`phramecms/skeleton`](https://github.com/PhrameCMS/skeleton), commands are invoked via `bin/phrame`.
 
 ## Built-In Commands
 
@@ -41,7 +41,7 @@ Example invocations (via `bin/phrame` in a project using `phramecms/skeleton`):
   --json
 ```
 
-> **Domain operations & MCP entrypoint**: `phramecms/cli` intentionally does not duplicate CMS domain logic. Domain actions (configuration, entities, users, proposals, etc.) are exposed generically via `op:list`, `op:describe`, and `op:run`, or registered as custom commands by feature/project modules. The Stdio MCP server is provided separately via the project entrypoint (`bin/phrame-mcp` in [`phramecms/skeleton`](https://git.itsup.dk/PhrameCMS/skeleton)).
+> **Domain operations & MCP entrypoint**: `phramecms/cli` intentionally does not duplicate CMS domain logic. Domain actions (configuration, entities, users, proposals, etc.) are exposed generically via `op:list`, `op:describe`, and `op:run`, or registered as custom commands by feature/project modules. The Stdio MCP server is provided separately via the project entrypoint (`bin/phrame-mcp` in [`phramecms/skeleton`](https://github.com/PhrameCMS/skeleton)).
 
 ## Machine-Readable Mode (`--json`) & Exit Codes
 
@@ -216,4 +216,4 @@ Gives shell-capable AI agents and CI workflows a zero-ambiguity, typed interface
 
 ## Ecosystem
 
-Part of the [PhrameCMS](https://git.itsup.dk/org/PhrameCMS) multi-repo suite. See [`PhrameCMS/cms`](https://git.itsup.dk/PhrameCMS/cms) for the architecture docs and [`PhrameCMS/skeleton`](https://git.itsup.dk/PhrameCMS/skeleton) for the starter project (`bin/phrame` and `bin/phrame-mcp`).
+Part of the [PhrameCMS](https://github.com/PhrameCMS) multi-repo suite. See [`PhrameCMS/cms`](https://github.com/PhrameCMS/cms) for the architecture docs and [`PhrameCMS/skeleton`](https://github.com/PhrameCMS/skeleton) for the starter project (`bin/phrame` and `bin/phrame-mcp`).

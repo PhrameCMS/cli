@@ -72,7 +72,7 @@ final class SymfonyCliOutputTest extends TestCase
             'status' => 'ok',
             'tag' => '<info>raw-preserved</info>',
             'unicode' => 'æøå',
-            'url' => 'https://git.itsup.dk/PhrameCMS/cli',
+            'url' => 'https://github.com/PhrameCMS/cli',
         ];
         $cliOutput->json($payload);
 
@@ -81,7 +81,7 @@ final class SymfonyCliOutputTest extends TestCase
         self::assertIsString($raw);
         self::assertStringNotContainsString("\e", $raw);
         self::assertStringContainsString('<info>raw-preserved</info>', $raw);
-        self::assertStringContainsString('https://git.itsup.dk/PhrameCMS/cli', $raw);
+        self::assertStringContainsString('https://github.com/PhrameCMS/cli', $raw);
         self::assertStringContainsString('æøå', $raw);
 
         $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
