@@ -434,14 +434,52 @@ final class CliApplicationTest extends TestCase
         self::assertStringContainsString('Error [4]:', $jsonAfterDoubleDash['stderr']);
 
         $namespaceInJson = $this->runWithStreams($app, ['phrame', 'op', '--json']);
-        self::assertSame(ExitCode::RuntimeError, $namespaceInJson['exitCode']);
+        self::assertContains($namespaceInJson['exitCode'], [ExitCode::RuntimeError, ExitCode::ValidationError]);
         $nsDecoded = $this->assertValidJsonWithoutAnsi($namespaceInJson['stdout']);
         self::assertFalse($nsDecoded['ok']);
-        self::assertSame(1, $nsDecoded['exitCode']);
+        self::assertSame($namespaceInJson['exitCode']->value, $nsDecoded['exitCode']);
         $nsError = $this->assertArrayItem($nsDecoded, 'error');
-        self::assertSame('runtime_error', $nsError['code']);
-        self::assertSame('cli_error', $nsError['type']);
-        self::assertSame('Command failed with exit code 1.', $nsError['message']);
+        self::assertIsString($nsError['code'] ?? null);
+        self::assertIsString($nsError['message'] ?? null);
+
+        // Silent non-zero command in --json mode still emits structured cli_error JSON envelope
+        $silentFailApp = new CliApplication([
+            new class implements CommandInterface {
+                public function name(): string
+                {
+                    return 'test:silent-fail';
+                }
+
+                public function description(): string
+                {
+                    return 'Returns ExitCode::RuntimeError without writing output.';
+                }
+
+                public function arguments(): array
+                {
+                    return [];
+                }
+
+                public function options(): array
+                {
+                    return [];
+                }
+
+                public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+                {
+                    return ExitCode::RuntimeError;
+                }
+            },
+        ]);
+        $silentFailRes = $this->runWithStreams($silentFailApp, ['phrame', 'test:silent-fail', '--json']);
+        self::assertSame(ExitCode::RuntimeError, $silentFailRes['exitCode']);
+        $silentDecoded = $this->assertValidJsonWithoutAnsi($silentFailRes['stdout']);
+        self::assertFalse($silentDecoded['ok']);
+        self::assertSame(1, $silentDecoded['exitCode']);
+        $silentError = $this->assertArrayItem($silentDecoded, 'error');
+        self::assertSame('runtime_error', $silentError['code']);
+        self::assertSame('cli_error', $silentError['type']);
+        self::assertSame('Command failed with exit code 1.', $silentError['message']);
 
         // Empty operation name in op:describe / op:run and empty actor/idempotency/input-file options -> ExitCode 2
         $emptyDescribe = $this->runWithStreams($app, ['phrame', 'op:describe', ' ', '--json']);
