@@ -10,8 +10,8 @@
 - When `--json` is passed, stdout MUST contain strictly valid JSON (no stray banners or warnings)
 - **Hexagonal / Anti-Corruption Layer**: `symfony/console` (`^8.0`) is strictly an internal engine inside `PhrameCms\Cli\Bridge\*` / `CliApplication`. `Symfony\Component\Console\*` types MUST NEVER appear in `PhrameCms\Cli\Contract\*`, `PhrameCms\Cli\Input\*`, or `PhrameCms\Cli\Output\CliOutputInterface`.
 
-## Dependencies (Early `0.x` GitHub VCS)
-- `phramecms/core` via `https://github.com/PhrameCMS/core.git`
+## Dependencies
+- `phramecms/core` (`^0.1` via Packagist)
 - `symfony/console` (`^8.0`, strictly encapsulated behind `PhrameCms\Cli\Contract\*`)
 
 ## Coding Standards
