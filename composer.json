@@ -3,15 +3,9 @@
     "description": "Structured, JSON-capable command-line module for PhrameCMS — auto-discovered CLI commands, generic operation execution, and deterministic exit codes.",
     "type": "library",
     "license": "MIT",
-    "repositories": [
-        {
-            "type": "vcs",
-            "url": "https://github.com/PhrameCMS/core.git"
-        }
-    ],
     "require": {
         "php": "^8.5",
-        "phramecms/core": "dev-main",
+        "phramecms/core": "^0.1",
         "symfony/console": "^8.0"
     },
     "require-dev": {
@@ -29,6 +23,11 @@
     "autoload-dev": {
         "psr-4": {
             "PhrameCms\\Cli\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-main": "0.1.x-dev"
         }
     },
     "config": {
