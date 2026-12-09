@@ -14,12 +14,14 @@ use PhrameCms\Cli\Output\CliOutputInterface;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
 use PhrameCms\Core\Contract\OperationInterface;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\CoreException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationMetadata;
 use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationResult;
+use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
 use Psr\Container\ContainerInterface;
 use stdClass;
 
@@ -40,6 +42,9 @@ final class CliModuleTest extends TestCase
 
             public function register(ContainerBuilderInterface $builder): void
             {
+                $builder->singleton(AllowAllPolicyEnforcer::class, AllowAllPolicyEnforcer::class);
+                $builder->alias(PolicyEnforcerInterface::class, AllowAllPolicyEnforcer::class);
+
                 $builder->singleton(
                     'custom.cli_command',
                     static fn(): CommandInterface => new class implements CommandInterface {
@@ -177,6 +182,8 @@ final class CliModuleTest extends TestCase
 
             public function register(ContainerBuilderInterface $builder): void
             {
+                $builder->singleton(AllowAllPolicyEnforcer::class, AllowAllPolicyEnforcer::class);
+                $builder->alias(PolicyEnforcerInterface::class, AllowAllPolicyEnforcer::class);
                 $builder->singleton('bad.command', static fn(): stdClass => new stdClass(), [CliApplication::COMMAND_TAG]);
             }
 
