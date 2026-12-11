@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Cli;
 
 use InvalidArgumentException;
+use JsonException;
 use PhrameCms\Cli\Bridge\StreamConsoleOutput;
 use PhrameCms\Cli\Bridge\SymfonyCliOutput;
 use PhrameCms\Cli\Bridge\SymfonyCommandAdapter;
@@ -104,7 +105,21 @@ final class CliApplication
 
             if ($jsonMode) {
                 $consoleOutput->setDecorated(false);
-                (new SymfonyCliOutput($consoleOutput, true))->json(self::formatJsonError($e, $exitCode));
+                $cliOutput = new SymfonyCliOutput($consoleOutput, true);
+
+                try {
+                    $cliOutput->json(self::formatJsonError($e, $exitCode));
+                } catch (JsonException) {
+                    $cliOutput->json([
+                        'ok' => false,
+                        'exitCode' => $exitCode->value,
+                        'error' => [
+                            'code' => self::errorCodeLabel($exitCode),
+                            'type' => $e::class,
+                            'message' => $e->getMessage(),
+                        ],
+                    ]);
+                }
             } else {
                 $consoleOutput->getErrorOutput()->writeln(
                     sprintf('Error [%d]: %s', $exitCode->value, $e->getMessage()),
