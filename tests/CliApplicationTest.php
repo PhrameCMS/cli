@@ -932,6 +932,69 @@ final class CliApplicationTest extends TestCase
         self::assertStringContainsString("日本語-\u{FFFD}", $runHuman['stdout']);
     }
 
+    public function testBareRunDoesNotLeakMutatedInputDefinitionIntoSubsequentCommands(): void
+    {
+        $registry = $this->createSampleRegistry();
+        $bus = new OperationBus(
+            registry: $registry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new InMemoryAuditLogger(),
+        );
+
+        $app = new CliApplication([
+            new OpDescribeCommand($registry),
+            new OpRunCommand($bus),
+        ]);
+
+        // Bare invocation with no command name (human mode)
+        $bareHuman = $this->runWithStreams($app, ['phrame']);
+        self::assertSame(ExitCode::Ok, $bareHuman['exitCode']);
+        self::assertStringContainsString('op:describe', $bareHuman['stdout']);
+        self::assertStringContainsString('op:run', $bareHuman['stdout']);
+
+        // Subsequent commands with required positional 'operation' argument must succeed
+        $describeAfterHuman = $this->runWithStreams($app, ['phrame', 'op:describe', 'content.create', '--json']);
+        self::assertSame(ExitCode::Ok, $describeAfterHuman['exitCode']);
+        self::assertSame('', $describeAfterHuman['stderr']);
+        $describeDecoded = $this->assertValidJsonWithoutAnsi($describeAfterHuman['stdout']);
+        self::assertSame('content.create', $describeDecoded['name']);
+
+        $runAfterHuman = $this->runWithStreams($app, [
+            'phrame',
+            'op:run',
+            'content.create',
+            '--input={"title":"After bare human"}',
+            '--json',
+        ]);
+        self::assertSame(ExitCode::Ok, $runAfterHuman['exitCode']);
+        self::assertSame('', $runAfterHuman['stderr']);
+        $runDecoded = $this->assertValidJsonWithoutAnsi($runAfterHuman['stdout']);
+        self::assertTrue($runDecoded['ok']);
+        self::assertSame('content.create', $runDecoded['operation']);
+
+        // Bare invocation with --json
+        $bareJson = $this->runWithStreams($app, ['phrame', '--json']);
+        self::assertSame(ExitCode::ValidationError, $bareJson['exitCode']);
+        self::assertSame('', $bareJson['stderr']);
+        $bareJsonDecoded = $this->assertValidJsonWithoutAnsi($bareJson['stdout']);
+        self::assertFalse($bareJsonDecoded['ok']);
+        self::assertSame(2, $bareJsonDecoded['exitCode']);
+
+        // Subsequent commands with required positional 'operation' argument must still succeed
+        $describeAfterJson = $this->runWithStreams($app, ['phrame', 'op:describe', 'system.info']);
+        self::assertSame(ExitCode::Ok, $describeAfterJson['exitCode']);
+        self::assertSame('', $describeAfterJson['stderr']);
+        self::assertStringContainsString('Operation: system.info', $describeAfterJson['stdout']);
+
+        $runAfterJson = $this->runWithStreams($app, ['phrame', 'op:run', 'system.info', '--json']);
+        self::assertSame(ExitCode::Ok, $runAfterJson['exitCode']);
+        self::assertSame('', $runAfterJson['stderr']);
+        $runAfterJsonDecoded = $this->assertValidJsonWithoutAnsi($runAfterJson['stdout']);
+        self::assertTrue($runAfterJsonDecoded['ok']);
+        self::assertSame('system.info', $runAfterJsonDecoded['operation']);
+    }
+
     /**
      * @param list<string> $argv
      *
