@@ -61,6 +61,7 @@ final class CliApplication
 
     public function register(CommandInterface $command): void
     {
+        $this->assertNoReservedOptionCollisions($command);
         $this->application->addCommand(new SymfonyCommandAdapter($command));
     }
 
@@ -134,6 +135,37 @@ final class CliApplication
             }
 
             return $exitCode;
+        }
+    }
+
+    private function assertNoReservedOptionCollisions(CommandInterface $command): void
+    {
+        foreach ($command->options() as $option) {
+            if ($this->baseDefinition->hasOption($option->name) || $this->baseDefinition->hasNegation($option->name)) {
+                throw new InvalidArgumentException(sprintf(
+                    'Command "%s" defines option "--%s", which collides with a reserved global CLI option.',
+                    $command->name(),
+                    $option->name,
+                ));
+            }
+
+            if (!$option->acceptsValue && $option->default === true && $this->baseDefinition->hasOption('no-' . $option->name)) {
+                throw new InvalidArgumentException(sprintf(
+                    'Command "%s" defines negatable option "--%s", whose negated form "--no-%s" collides with a reserved global CLI option.',
+                    $command->name(),
+                    $option->name,
+                    $option->name,
+                ));
+            }
+
+            if ($option->shortcut !== null && $this->baseDefinition->hasShortcut($option->shortcut)) {
+                throw new InvalidArgumentException(sprintf(
+                    'Command "%s" defines shortcut "-%s" on option "--%s", which collides with a reserved global CLI shortcut.',
+                    $command->name(),
+                    $option->shortcut,
+                    $option->name,
+                ));
+            }
         }
     }
 
