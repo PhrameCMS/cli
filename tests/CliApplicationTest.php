@@ -1246,6 +1246,74 @@ final class CliApplicationTest extends TestCase
         }
     }
 
+    public function testRegisterRejectsReservedGlobalOptionNamesAndShortcutsImmediately(): void
+    {
+        $makeCommand = static fn(string $name, OptionDefinition $option): CommandInterface => new class ($name, $option) implements CommandInterface {
+            public function __construct(
+                private string $commandName,
+                private OptionDefinition $option,
+            ) {}
+
+            public function name(): string
+            {
+                return $this->commandName;
+            }
+
+            public function description(): string
+            {
+                return 'Command testing reserved option validation';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [$this->option];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                return ExitCode::Ok;
+            }
+        };
+
+        foreach (['help', 'quiet', 'silent', 'verbose', 'version', 'ansi', 'no-ansi', 'no-interaction'] as $reservedName) {
+            try {
+                new CliApplication([$makeCommand('custom:bad-name', new OptionDefinition($reservedName))]);
+                self::fail(sprintf('Expected InvalidArgumentException for reserved option "--%s".', $reservedName));
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('--' . $reservedName, $e->getMessage());
+            }
+        }
+
+        $app = new CliApplication();
+        foreach (['h', 'q', 'v', 'V', 'n'] as $reservedShortcut) {
+            try {
+                $app->register($makeCommand('custom:bad-shortcut', new OptionDefinition('custom-opt', $reservedShortcut, acceptsValue: true)));
+                self::fail(sprintf('Expected InvalidArgumentException for reserved shortcut "-%s".', $reservedShortcut));
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('-' . $reservedShortcut, $e->getMessage());
+            }
+        }
+
+        // Negatable option whose negated name collides with --no-interaction fails fast
+        try {
+            $app->register($makeCommand('custom:bad-negated', new OptionDefinition('interaction', null, 'Collides via --no-interaction', acceptsValue: false, default: true)));
+            self::fail('Expected InvalidArgumentException for negatable option colliding with --no-interaction.');
+        } catch (InvalidArgumentException $e) {
+            self::assertStringContainsString('--no-interaction', $e->getMessage());
+        }
+
+        // Non-negatable "interaction" flag (default: false) and value option do not collide
+        $app->register($makeCommand('custom:ok-flag', new OptionDefinition('interaction', null, 'Safe non-negatable flag', acceptsValue: false, default: false)));
+        $app->register($makeCommand('custom:ok-value', new OptionDefinition('interaction', null, 'Safe value option', acceptsValue: true)));
+        self::assertSame(ExitCode::Ok, $this->runWithStreams($app, ['phrame', 'custom:ok-flag'])['exitCode']);
+        self::assertSame(ExitCode::Ok, $this->runWithStreams($app, ['phrame', 'custom:ok-value'])['exitCode']);
+    }
+
     /**
      * @param list<string> $argv
      *

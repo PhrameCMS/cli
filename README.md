@@ -100,6 +100,8 @@ For `AuthorizationException`, `error.requiredPermissions` is included. Without `
 
 Custom modules add CLI commands by implementing `PhrameCms\Cli\Contract\CommandInterface` and tagging the service with `CliApplication::COMMAND_TAG` (`phrame.cli_command`). Commands never depend on `symfony/console` types directly.
 
+> **Reserved global options & shortcuts**: Custom commands MUST NOT define options whose name or shortcut collides with the reserved global CLI options: `--help` (`-h`), `--quiet` (`-q`), `--silent`, `--verbose` (`-v`), `--version` (`-V`), `--ansi` / `--no-ansi`, and `--no-interaction` (`-n`). Collisions fail fast with `InvalidArgumentException` during `CliApplication::register()`. Also, any custom `json` option must be a boolean flag (`acceptsValue: false`).
+
 ```php
 <?php
 
