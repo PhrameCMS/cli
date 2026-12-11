@@ -24,6 +24,7 @@ use PhrameCms\Core\Contract\ModuleInterface;
 use PhrameCms\Core\Contract\OperationInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\InMemoryIdempotencyStore;
@@ -742,6 +743,193 @@ final class CliApplicationTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         /** @phpstan-ignore argument.type */
         $app->run(['phrame', 'list'], 'not-a-stream');
+    }
+
+    public function testJsonErrorSerializationHandlesInvalidUtf8AndNonEncodableContext(): void
+    {
+        $registry = $this->createSampleRegistry();
+        $bus = new OperationBus(
+            registry: $registry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new InMemoryAuditLogger(),
+        );
+
+        $nonEncodableValidationCommand = new class implements CommandInterface {
+            public function name(): string
+            {
+                return 'boom:non-encodable-validation';
+            }
+
+            public function description(): string
+            {
+                return 'Throws a ValidationException whose toArray() contains INF/NAN.';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                throw new class ('Validation failed with non-finite float') extends ValidationException {
+                    /**
+                     * @return array<string, mixed>
+                     */
+                    public function toArray(): array
+                    {
+                        return [
+                            'message' => $this->getMessage(),
+                            'errors' => [],
+                            'errorsByPath' => [],
+                            'nonFinite' => INF,
+                            'notANumber' => NAN,
+                        ];
+                    }
+                };
+            }
+        };
+
+        $app = new CliApplication([
+            new OpDescribeCommand($registry),
+            new OpRunCommand($bus),
+            $nonEncodableValidationCommand,
+        ]);
+
+        $describeInvalidUtf8 = $this->runWithStreams($app, ['phrame', 'op:describe', "\x80\xff", '--json']);
+        self::assertSame(ExitCode::NotFound, $describeInvalidUtf8['exitCode']);
+        self::assertSame('', $describeInvalidUtf8['stderr']);
+        $describeDecoded = $this->assertValidJsonWithoutAnsi($describeInvalidUtf8['stdout']);
+        self::assertFalse($describeDecoded['ok']);
+        self::assertSame(4, $describeDecoded['exitCode']);
+        $describeErr = $this->assertArrayItem($describeDecoded, 'error');
+        self::assertSame('not_found', $describeErr['code']);
+        self::assertIsString($describeErr['message']);
+        self::assertStringContainsString("\u{FFFD}", $describeErr['message']);
+
+        $unknownCmdInvalidUtf8 = $this->runWithStreams($app, ['phrame', "\x80bad", '--json']);
+        self::assertSame(ExitCode::NotFound, $unknownCmdInvalidUtf8['exitCode']);
+        self::assertSame('', $unknownCmdInvalidUtf8['stderr']);
+        $unknownCmdDecoded = $this->assertValidJsonWithoutAnsi($unknownCmdInvalidUtf8['stdout']);
+        self::assertFalse($unknownCmdDecoded['ok']);
+        self::assertSame(4, $unknownCmdDecoded['exitCode']);
+        $unknownCmdErr = $this->assertArrayItem($unknownCmdDecoded, 'error');
+        self::assertSame('not_found', $unknownCmdErr['code']);
+        self::assertIsString($unknownCmdErr['message']);
+        self::assertStringContainsString("\u{FFFD}bad", $unknownCmdErr['message']);
+
+        $invalidActorTypeUtf8 = $this->runWithStreams($app, [
+            'phrame',
+            'op:run',
+            'content.create',
+            "--actor-type=\x80",
+            '--json',
+        ]);
+        self::assertSame(ExitCode::ValidationError, $invalidActorTypeUtf8['exitCode']);
+        self::assertSame('', $invalidActorTypeUtf8['stderr']);
+        $actorTypeDecoded = $this->assertValidJsonWithoutAnsi($invalidActorTypeUtf8['stdout']);
+        self::assertFalse($actorTypeDecoded['ok']);
+        self::assertSame(2, $actorTypeDecoded['exitCode']);
+        $actorTypeErr = $this->assertArrayItem($actorTypeDecoded, 'error');
+        self::assertSame('validation_error', $actorTypeErr['code']);
+        self::assertIsString($actorTypeErr['message']);
+        self::assertStringContainsString("\u{FFFD}", $actorTypeErr['message']);
+
+        $invalidInputFileUtf8 = $this->runWithStreams($app, [
+            'phrame',
+            'op:run',
+            'content.create',
+            "--input-file=/tmp/\x80",
+            '--json',
+        ]);
+        self::assertSame(ExitCode::ValidationError, $invalidInputFileUtf8['exitCode']);
+        self::assertSame('', $invalidInputFileUtf8['stderr']);
+        $inputFileDecoded = $this->assertValidJsonWithoutAnsi($invalidInputFileUtf8['stdout']);
+        self::assertFalse($inputFileDecoded['ok']);
+        self::assertSame(2, $inputFileDecoded['exitCode']);
+        $inputFileErr = $this->assertArrayItem($inputFileDecoded, 'error');
+        self::assertSame('validation_error', $inputFileErr['code']);
+        self::assertIsString($inputFileErr['message']);
+        self::assertStringContainsString("/tmp/\u{FFFD}", $inputFileErr['message']);
+
+        $fallbackJson = $this->runWithStreams($app, ['phrame', 'boom:non-encodable-validation', '--json']);
+        self::assertSame(ExitCode::ValidationError, $fallbackJson['exitCode']);
+        self::assertSame('', $fallbackJson['stderr']);
+        $fallbackDecoded = $this->assertValidJsonWithoutAnsi($fallbackJson['stdout']);
+        self::assertFalse($fallbackDecoded['ok']);
+        self::assertSame(2, $fallbackDecoded['exitCode']);
+        $fallbackErr = $this->assertArrayItem($fallbackDecoded, 'error');
+        self::assertSame('validation_error', $fallbackErr['code']);
+        self::assertIsString($fallbackErr['type']);
+        self::assertStringContainsString('ValidationException', $fallbackErr['type']);
+        self::assertSame('Validation failed with non-finite float', $fallbackErr['message']);
+        self::assertArrayNotHasKey('validation', $fallbackErr);
+    }
+
+    public function testHumanModeJsonOutputsPreserveUnicodeAndSubstituteInvalidUtf8(): void
+    {
+        $unicodeAndRawBytesOp = new class implements OperationInterface {
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: 'unicode.raw',
+                    description: 'Returns Unicode and invalid UTF-8 bytes in schemas, data, and diff',
+                    inputSchema: [
+                        'type' => 'object',
+                        'description' => "æøå-\x80",
+                    ],
+                    outputSchema: [
+                        'type' => 'object',
+                        'description' => "日本語-\xff",
+                    ],
+                    requiredPermissions: [],
+                    mutatesState: false,
+                    supportsDryRun: true,
+                );
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                return new OperationResult(
+                    data: ['label' => "æøå-\x80"],
+                    dryRun: $context->dryRun,
+                    diff: ['label' => "日本語-\xff"],
+                );
+            }
+        };
+
+        $registry = new OperationRegistry([$unicodeAndRawBytesOp]);
+        $bus = new OperationBus(
+            registry: $registry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new InMemoryAuditLogger(),
+        );
+
+        $app = new CliApplication([
+            new OpDescribeCommand($registry),
+            new OpRunCommand($bus),
+        ]);
+
+        $describeHuman = $this->runWithStreams($app, ['phrame', 'op:describe', 'unicode.raw']);
+        self::assertSame(ExitCode::Ok, $describeHuman['exitCode']);
+        self::assertSame('', $describeHuman['stderr']);
+        self::assertStringContainsString("æøå-\u{FFFD}", $describeHuman['stdout']);
+        self::assertStringContainsString("日本語-\u{FFFD}", $describeHuman['stdout']);
+
+        $runHuman = $this->runWithStreams($app, ['phrame', 'op:run', 'unicode.raw', '--dry-run']);
+        self::assertSame(ExitCode::Ok, $runHuman['exitCode']);
+        self::assertSame('', $runHuman['stderr']);
+        self::assertStringContainsString("Data: {\n", $runHuman['stdout']);
+        self::assertStringContainsString("æøå-\u{FFFD}", $runHuman['stdout']);
+        self::assertStringContainsString("Diff: {\n", $runHuman['stdout']);
+        self::assertStringContainsString("日本語-\u{FFFD}", $runHuman['stdout']);
     }
 
     /**

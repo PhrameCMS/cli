@@ -157,11 +157,17 @@ final readonly class OpRunCommand implements CommandInterface
         }
 
         if ($result->data !== []) {
-            $output->writeln('Data: ' . json_encode($result->data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            $output->writeln('Data: ' . json_encode(
+                $result->data,
+                JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+            ));
         }
 
         if ($result->diff !== null) {
-            $output->writeln('Diff: ' . json_encode($result->diff, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            $output->writeln('Diff: ' . json_encode(
+                $result->diff,
+                JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+            ));
         }
 
         return ExitCode::Ok;

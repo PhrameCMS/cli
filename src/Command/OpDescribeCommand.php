@@ -85,9 +85,15 @@ final readonly class OpDescribeCommand implements CommandInterface
         $output->writeln(sprintf('Mutates State: %s', $metadata->mutatesState ? 'yes' : 'no'));
         $output->writeln(sprintf('Supports Dry Run: %s', $metadata->supportsDryRun ? 'yes' : 'no'));
         $output->writeln('Input Schema:');
-        $output->writeln(json_encode($metadata->inputSchema, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $output->writeln(json_encode(
+            $metadata->inputSchema,
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+        ));
         $output->writeln('Output Schema:');
-        $output->writeln(json_encode($metadata->outputSchema, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $output->writeln(json_encode(
+            $metadata->outputSchema,
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+        ));
 
         return ExitCode::Ok;
     }

@@ -88,6 +88,26 @@ final class SymfonyCliOutputTest extends TestCase
         self::assertSame($payload, $decoded);
     }
 
+    public function testJsonSubstitutesInvalidUtf8Bytes(): void
+    {
+        $stdout = fopen('php://memory', 'r+b');
+        self::assertIsResource($stdout);
+
+        $output = new StreamOutput($stdout, decorated: false);
+        $cliOutput = new SymfonyCliOutput($output, jsonMode: true);
+
+        $cliOutput->json([
+            'message' => "bad\x80\xffbytes",
+        ]);
+
+        rewind($stdout);
+        $raw = stream_get_contents($stdout);
+        self::assertIsString($raw);
+
+        $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(['message' => "bad\u{FFFD}\u{FFFD}bytes"], $decoded);
+    }
+
     public function testTableRendersFormattedRows(): void
     {
         $stdout = fopen('php://memory', 'r+b');
