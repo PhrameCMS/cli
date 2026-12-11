@@ -1396,6 +1396,11 @@ final class CliApplicationTest extends TestCase
             $humanVersion = $this->runWithStreams($app, ['phrame', '--version']);
             self::assertSame(ExitCode::Ok, $humanVersion['exitCode']);
             self::assertStringContainsString('PhrameCMS', $humanVersion['stdout']);
+            self::assertStringContainsString('0.2.0', $humanVersion['stdout']);
+
+            $humanVersionNoAnsi = $this->runWithStreams($app, ['phrame', '--version', '--no-ansi']);
+            self::assertSame(ExitCode::Ok, $humanVersionNoAnsi['exitCode']);
+            self::assertSame("PhrameCMS 0.2.0\n", $humanVersionNoAnsi['stdout']);
 
             $defaultJsonHelp = $this->runWithStreams($app, ['phrame', 'custom:defaultjson', '--help']);
             self::assertSame(ExitCode::Ok, $defaultJsonHelp['exitCode']);

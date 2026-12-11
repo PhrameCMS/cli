@@ -11,7 +11,8 @@
 - **Hexagonal / Anti-Corruption Layer**: `symfony/console` (`^8.0`) is strictly an internal engine inside `PhrameCms\Cli\Bridge\*` / `CliApplication`. `Symfony\Component\Console\*` types MUST NEVER appear in `PhrameCms\Cli\Contract\*`, `PhrameCms\Cli\Input\*`, or `PhrameCms\Cli\Output\CliOutputInterface`.
 
 ## Dependencies
-- `phramecms/core` (`^0.1` via Packagist)
+- `phramecms/core` (`^0.2` via Packagist)
+- `psr/container` (`^2.0`)
 - `symfony/console` (`^8.0`, strictly encapsulated behind `PhrameCms\Cli\Contract\*`)
 
 ## Coding Standards

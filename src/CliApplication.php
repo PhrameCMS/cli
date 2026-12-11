@@ -40,7 +40,7 @@ final class CliApplication
     public function __construct(
         iterable $commands = [],
         string $name = 'PhrameCMS',
-        string $version = '0.1.0',
+        string $version = '0.2.0',
     ) {
         $this->application = new Application($name, $version);
         $this->application->setAutoExit(false);
