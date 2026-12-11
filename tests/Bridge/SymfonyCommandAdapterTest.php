@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Cli\Tests\Bridge;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Cli\Bridge\SymfonyCommandAdapter;
 use PhrameCms\Cli\Contract\CommandInterface;
@@ -205,5 +206,41 @@ final class SymfonyCommandAdapterTest extends TestCase
         self::assertNull($captured->option('optVal'));
         self::assertSame([], $captured->option('arrVal'));
         self::assertFalse($captured->jsonMode);
+    }
+
+    public function testRejectsValueAcceptingJsonOption(): void
+    {
+        $command = new class implements CommandInterface {
+            public function name(): string
+            {
+                return 'custom:badjson';
+            }
+
+            public function description(): string
+            {
+                return 'Invalid value-accepting json option';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [
+                    new OptionDefinition('json', 'j', 'Invalid value json option', acceptsValue: true),
+                ];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                return ExitCode::Ok;
+            }
+        };
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Option "json" must be a boolean flag (acceptsValue: false).');
+        new SymfonyCommandAdapter($command);
     }
 }

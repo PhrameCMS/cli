@@ -73,7 +73,7 @@ final class CliApplication
     {
         $stdoutStream = self::resolveStream($stdout, 'php://stdout', 'stdout');
         $stderrStream = self::resolveStream($stderr, 'php://stderr', 'stderr');
-        $jsonMode = self::hasJsonFlag($argv);
+        $jsonMode = $this->resolveJsonMode($argv);
 
         $consoleOutput = new StreamConsoleOutput(
             stdout: $stdoutStream,
@@ -129,7 +129,7 @@ final class CliApplication
             } else {
                 $consoleOutput->getErrorOutput()->writeln(
                     sprintf('Error [%d]: %s', $exitCode->value, $e->getMessage()),
-                    OutputInterface::OUTPUT_RAW,
+                    OutputInterface::OUTPUT_RAW | OutputInterface::VERBOSITY_QUIET,
                 );
             }
 
@@ -161,19 +161,90 @@ final class CliApplication
     /**
      * @param list<string> $argv
      */
-    private static function hasJsonFlag(array $argv): bool
+    private function resolveJsonMode(array $argv): bool
     {
-        foreach (array_slice($argv, 1) as $token) {
-            if ($token === '--') {
-                return false;
-            }
+        $shortcut = null;
+        $negatable = false;
+        $default = false;
+        $valueShortcuts = [];
 
-            if ($token === '--json') {
-                return true;
+        $adapter = $this->findMatchedAdapter($argv);
+        if ($adapter !== null) {
+            $definition = $adapter->getNativeDefinition();
+            $jsonOption = $definition->getOption('json');
+            $shortcut = $jsonOption->getShortcut();
+            $negatable = $jsonOption->isNegatable();
+            $default = (bool) $jsonOption->getDefault();
+
+            foreach ($definition->getOptions() as $option) {
+                $optionShortcut = $option->getShortcut();
+                if ($option->acceptValue() && $optionShortcut !== null) {
+                    $valueShortcuts[$optionShortcut] = true;
+                }
             }
         }
 
-        return false;
+        $jsonMode = $default;
+
+        foreach (array_slice($argv, 1) as $token) {
+            if ($token === '--') {
+                break;
+            }
+
+            if ($token === '--json') {
+                $jsonMode = true;
+                continue;
+            }
+
+            if ($negatable && $token === '--no-json') {
+                $jsonMode = false;
+                continue;
+            }
+
+            if ($shortcut !== null && str_starts_with($token, '-') && !str_starts_with($token, '--')) {
+                $chars = substr($token, 1);
+                $len = strlen($chars);
+                for ($i = 0; $i < $len; ++$i) {
+                    $char = $chars[$i];
+                    if ($char === $shortcut) {
+                        $jsonMode = true;
+                        break;
+                    }
+
+                    if (isset($valueShortcuts[$char])) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $jsonMode;
+    }
+
+    /**
+     * @param list<string> $argv
+     */
+    private function findMatchedAdapter(array $argv): ?SymfonyCommandAdapter
+    {
+        $probeInput = new ArgvInput($argv);
+        try {
+            $probeInput->bind($this->baseDefinition);
+        } catch (Throwable) {
+            // Ignore option/argument binding errors while probing for the command name
+        }
+
+        $commandName = $probeInput->getFirstArgument();
+        if ($commandName === null || $commandName === '') {
+            return null;
+        }
+
+        try {
+            $command = $this->application->find($commandName);
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $command instanceof SymfonyCommandAdapter ? $command : null;
     }
 
     private static function mapExceptionToExitCode(Throwable $e): ExitCode

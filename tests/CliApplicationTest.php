@@ -16,6 +16,7 @@ use PhrameCms\Cli\Command\OpRunCommand;
 use PhrameCms\Cli\Contract\CommandInterface;
 use PhrameCms\Cli\ExitCode;
 use PhrameCms\Cli\Input\CliInput;
+use PhrameCms\Cli\Input\OptionDefinition;
 use PhrameCms\Cli\Output\CliOutputInterface;
 use PhrameCms\Core\Audit\InMemoryAuditLogger;
 use PhrameCms\Core\Contract\ActorInterface;
@@ -993,6 +994,256 @@ final class CliApplicationTest extends TestCase
         $runAfterJsonDecoded = $this->assertValidJsonWithoutAnsi($runAfterJson['stdout']);
         self::assertTrue($runAfterJsonDecoded['ok']);
         self::assertSame('system.info', $runAfterJsonDecoded['operation']);
+    }
+
+    public function testQuietFlagAndShellVerbosityPreserveStderrErrorsAndJsonOutput(): void
+    {
+        $registry = $this->createSampleRegistry();
+        $app = new CliApplication([
+            new OpListCommand($registry),
+            new OpDescribeCommand($registry),
+        ]);
+
+        $previousGetenv = getenv('SHELL_VERBOSITY');
+        $hadEnv = array_key_exists('SHELL_VERBOSITY', $_ENV);
+        $previousEnv = $hadEnv ? $_ENV['SHELL_VERBOSITY'] : null;
+        $hadServer = array_key_exists('SHELL_VERBOSITY', $_SERVER);
+        $previousServer = $hadServer ? $_SERVER['SHELL_VERBOSITY'] : null;
+
+        try {
+            // --quiet in human mode still emits stderr error diagnostics
+            $quietHumanErr = $this->runWithStreams($app, ['phrame', 'op:describe', 'missing.op', '--quiet']);
+            self::assertSame(ExitCode::NotFound, $quietHumanErr['exitCode']);
+            self::assertSame('', $quietHumanErr['stdout']);
+            self::assertStringContainsString('Error [4]:', $quietHumanErr['stderr']);
+
+            // --quiet in --json mode still emits valid JSON on both success and failure
+            $quietJsonOk = $this->runWithStreams($app, ['phrame', 'op:list', '--quiet', '--json']);
+            self::assertSame(ExitCode::Ok, $quietJsonOk['exitCode']);
+            self::assertSame('', $quietJsonOk['stderr']);
+            self::assertCount(3, $this->assertValidJsonWithoutAnsi($quietJsonOk['stdout']));
+
+            $quietJsonErr = $this->runWithStreams($app, ['phrame', 'op:describe', 'missing.op', '-q', '--json']);
+            self::assertSame(ExitCode::NotFound, $quietJsonErr['exitCode']);
+            self::assertSame('', $quietJsonErr['stderr']);
+            $quietErrDecoded = $this->assertValidJsonWithoutAnsi($quietJsonErr['stdout']);
+            self::assertFalse($quietErrDecoded['ok']);
+            self::assertSame(4, $quietErrDecoded['exitCode']);
+
+            // SHELL_VERBOSITY=-1 behaves identically for human errors and --json success/failure
+            putenv('SHELL_VERBOSITY=-1');
+            $_ENV['SHELL_VERBOSITY'] = '-1';
+            $_SERVER['SHELL_VERBOSITY'] = '-1';
+
+            $envHumanErr = $this->runWithStreams($app, ['phrame', 'op:describe', 'missing.op']);
+            self::assertSame(ExitCode::NotFound, $envHumanErr['exitCode']);
+            self::assertSame('', $envHumanErr['stdout']);
+            self::assertStringContainsString('Error [4]:', $envHumanErr['stderr']);
+
+            putenv('SHELL_VERBOSITY=-1');
+            $_ENV['SHELL_VERBOSITY'] = '-1';
+            $_SERVER['SHELL_VERBOSITY'] = '-1';
+
+            $envJsonOk = $this->runWithStreams($app, ['phrame', 'op:list', '--json']);
+            self::assertSame(ExitCode::Ok, $envJsonOk['exitCode']);
+            self::assertSame('', $envJsonOk['stderr']);
+            self::assertCount(3, $this->assertValidJsonWithoutAnsi($envJsonOk['stdout']));
+
+            putenv('SHELL_VERBOSITY=-1');
+            $_ENV['SHELL_VERBOSITY'] = '-1';
+            $_SERVER['SHELL_VERBOSITY'] = '-1';
+
+            $envJsonErr = $this->runWithStreams($app, ['phrame', 'op:describe', 'missing.op', '--json']);
+            self::assertSame(ExitCode::NotFound, $envJsonErr['exitCode']);
+            self::assertSame('', $envJsonErr['stderr']);
+            $envErrDecoded = $this->assertValidJsonWithoutAnsi($envJsonErr['stdout']);
+            self::assertFalse($envErrDecoded['ok']);
+            self::assertSame(4, $envErrDecoded['exitCode']);
+        } finally {
+            if ($previousGetenv === false) {
+                putenv('SHELL_VERBOSITY');
+            } else {
+                putenv('SHELL_VERBOSITY=' . $previousGetenv);
+            }
+
+            if ($hadEnv) {
+                $_ENV['SHELL_VERBOSITY'] = $previousEnv;
+            } else {
+                unset($_ENV['SHELL_VERBOSITY']);
+            }
+
+            if ($hadServer) {
+                $_SERVER['SHELL_VERBOSITY'] = $previousServer;
+            } else {
+                unset($_SERVER['SHELL_VERBOSITY']);
+            }
+        }
+    }
+
+    public function testCustomJsonOptionShortcutAndNegatableDefaultAlignWithCliApplication(): void
+    {
+        $shortJsonCommand = new class implements CommandInterface {
+            public function name(): string
+            {
+                return 'custom:shortjson';
+            }
+
+            public function description(): string
+            {
+                return 'Command with -j shortcut for json option';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [
+                    new OptionDefinition('json', 'j', 'Output JSON', acceptsValue: false, default: false),
+                    new OptionDefinition('format', 'f', 'Optional format', acceptsValue: true),
+                    new OptionDefinition('fail', null, 'Throw an exception', acceptsValue: false, default: false),
+                ];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                if ($input->flag('fail')) {
+                    throw new RuntimeException('Short json boom');
+                }
+
+                if ($output->isJsonMode()) {
+                    $output->json([
+                        'ok' => true,
+                        'format' => $input->option('format'),
+                        'jsonFlag' => $input->flag('json'),
+                    ]);
+
+                    return ExitCode::Ok;
+                }
+
+                $format = $input->option('format');
+                $output->table(['Format'], [[is_string($format) ? $format : 'plain']]);
+
+                return ExitCode::Ok;
+            }
+        };
+
+        $defaultJsonCommand = new class implements CommandInterface {
+            public function name(): string
+            {
+                return 'custom:defaultjson';
+            }
+
+            public function description(): string
+            {
+                return 'Command with negatable default-true json option';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [
+                    new OptionDefinition('json', 'j', 'Output JSON by default', acceptsValue: false, default: true),
+                    new OptionDefinition('fail', null, 'Throw an exception', acceptsValue: false, default: false),
+                ];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                if ($input->flag('fail')) {
+                    throw new RuntimeException('Default json boom');
+                }
+
+                if ($output->isJsonMode()) {
+                    $output->json(['ok' => true, 'mode' => 'json']);
+                } else {
+                    $output->writeln('human mode');
+                }
+
+                return ExitCode::Ok;
+            }
+        };
+
+        $app = new CliApplication([$shortJsonCommand, $defaultJsonCommand]);
+
+        $hadForceColor = array_key_exists('FORCE_COLOR', $_SERVER);
+        $previousForceColor = $hadForceColor ? $_SERVER['FORCE_COLOR'] : null;
+
+        try {
+            $_SERVER['FORCE_COLOR'] = '1';
+
+            // Invoking via -j emits valid JSON with no ANSI escape codes even when FORCE_COLOR=1
+            $shortOk = $this->runWithStreams($app, ['phrame', 'custom:shortjson', '-j']);
+            self::assertSame(ExitCode::Ok, $shortOk['exitCode']);
+            self::assertSame('', $shortOk['stderr']);
+            $shortOkDecoded = $this->assertValidJsonWithoutAnsi($shortOk['stdout']);
+            self::assertTrue($shortOkDecoded['ok']);
+            self::assertTrue($shortOkDecoded['jsonFlag']);
+
+            // Clustered short options (-qj) still trigger JSON mode cleanly
+            $clusteredOk = $this->runWithStreams($app, ['phrame', 'custom:shortjson', '-qj']);
+            self::assertSame(ExitCode::Ok, $clusteredOk['exitCode']);
+            self::assertSame('', $clusteredOk['stderr']);
+            self::assertTrue($this->assertValidJsonWithoutAnsi($clusteredOk['stdout'])['jsonFlag']);
+
+            // -fj passes "j" as the value of -f, NOT as the -j JSON flag
+            $valueShortcut = $this->runWithStreams($app, ['phrame', 'custom:shortjson', '-fj', '--fail']);
+            self::assertSame(ExitCode::RuntimeError, $valueShortcut['exitCode']);
+            self::assertSame('', $valueShortcut['stdout']);
+            self::assertStringContainsString('Error [1]: Short json boom', $valueShortcut['stderr']);
+
+            // Exception with -j emits a structured JSON error envelope on stdout (no stderr, no ANSI)
+            $shortFail = $this->runWithStreams($app, ['phrame', 'custom:shortjson', '-j', '--fail']);
+            self::assertSame(ExitCode::RuntimeError, $shortFail['exitCode']);
+            self::assertSame('', $shortFail['stderr']);
+            $shortFailDecoded = $this->assertValidJsonWithoutAnsi($shortFail['stdout']);
+            self::assertFalse($shortFailDecoded['ok']);
+            self::assertSame(1, $shortFailDecoded['exitCode']);
+            $shortFailErr = $this->assertArrayItem($shortFailDecoded, 'error');
+            self::assertSame('runtime_error', $shortFailErr['code']);
+            self::assertSame('Short json boom', $shortFailErr['message']);
+
+            // Negatable default: true enters JSON mode by default (including exception envelope)
+            $defaultFail = $this->runWithStreams($app, ['phrame', 'custom:defaultjson', '--fail']);
+            self::assertSame(ExitCode::RuntimeError, $defaultFail['exitCode']);
+            self::assertSame('', $defaultFail['stderr']);
+            $defaultFailDecoded = $this->assertValidJsonWithoutAnsi($defaultFail['stdout']);
+            self::assertFalse($defaultFailDecoded['ok']);
+            self::assertSame('Default json boom', $this->assertArrayItem($defaultFailDecoded, 'error')['message']);
+
+            // --no-json disables JSON mode so exceptions emit human stderr diagnostics
+            $negatedFail = $this->runWithStreams($app, ['phrame', 'custom:defaultjson', '--no-json', '--fail']);
+            self::assertSame(ExitCode::RuntimeError, $negatedFail['exitCode']);
+            self::assertSame('', $negatedFail['stdout']);
+            self::assertStringContainsString('Error [1]: Default json boom', $negatedFail['stderr']);
+
+            // Re-enabling after --no-json via -j or --json switches back to JSON mode
+            $reEnabled = $this->runWithStreams($app, ['phrame', 'custom:defaultjson', '--no-json', '-j', '--fail']);
+            self::assertSame(ExitCode::RuntimeError, $reEnabled['exitCode']);
+            self::assertSame('', $reEnabled['stderr']);
+            $reEnabledDecoded = $this->assertValidJsonWithoutAnsi($reEnabled['stdout']);
+            self::assertFalse($reEnabledDecoded['ok']);
+
+            // --no-json after '--' does not negate default: true JSON mode
+            $noJsonAfterDoubleDash = $this->runWithStreams($app, ['phrame', 'custom:defaultjson', '--fail', '--', '--no-json']);
+            self::assertSame(ExitCode::ValidationError, $noJsonAfterDoubleDash['exitCode']);
+            self::assertSame('', $noJsonAfterDoubleDash['stderr']);
+            $noJsonAfterDashDecoded = $this->assertValidJsonWithoutAnsi($noJsonAfterDoubleDash['stdout']);
+            self::assertFalse($noJsonAfterDashDecoded['ok']);
+            self::assertSame(2, $noJsonAfterDashDecoded['exitCode']);
+        } finally {
+            if ($hadForceColor) {
+                $_SERVER['FORCE_COLOR'] = $previousForceColor;
+            } else {
+                unset($_SERVER['FORCE_COLOR']);
+            }
+        }
     }
 
     /**

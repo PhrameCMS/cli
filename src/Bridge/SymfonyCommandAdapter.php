@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Cli\Bridge;
 
+use InvalidArgumentException;
 use PhrameCms\Cli\Contract\CommandInterface;
 use PhrameCms\Cli\Input\ArgumentDefinition;
 use PhrameCms\Cli\Input\CliInput;
@@ -41,6 +42,10 @@ final class SymfonyCommandAdapter extends Command
         }
 
         foreach ($this->command->options() as $option) {
+            if ($option->name === 'json' && $option->acceptsValue) {
+                throw new InvalidArgumentException('Option "json" must be a boolean flag (acceptsValue: false).');
+            }
+
             if ($option->acceptsValue) {
                 $mode = InputOption::VALUE_REQUIRED;
                 if ($option->isArray) {
