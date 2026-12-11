@@ -20,6 +20,7 @@ use Symfony\Component\Console\Exception\InvalidArgumentException as SymfonyInval
 use Symfony\Component\Console\Exception\InvalidOptionException;
 use Symfony\Component\Console\Exception\RuntimeException as SymfonyRuntimeException;
 use Symfony\Component\Console\Input\ArgvInput;
+use Symfony\Component\Console\Input\InputDefinition;
 use Symfony\Component\Console\Output\OutputInterface;
 use Throwable;
 
@@ -28,6 +29,8 @@ final class CliApplication
     public const string COMMAND_TAG = 'phrame.cli_command';
 
     private readonly Application $application;
+
+    private readonly InputDefinition $baseDefinition;
 
     /**
      * @param iterable<CommandInterface> $commands
@@ -41,6 +44,7 @@ final class CliApplication
         $this->application->setAutoExit(false);
         $this->application->setCatchExceptions(false);
         $this->application->setCatchErrors(false);
+        $this->baseDefinition = $this->application->getDefinition();
 
         foreach ($commands as $command) {
             if (!$command instanceof CommandInterface) {
@@ -78,6 +82,8 @@ final class CliApplication
         );
 
         try {
+            $this->application->setDefinition(clone $this->baseDefinition);
+
             $input = new ArgvInput($argv);
             if ($jsonMode) {
                 $input->setInteractive(false);
