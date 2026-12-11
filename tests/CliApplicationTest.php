@@ -1314,6 +1314,116 @@ final class CliApplicationTest extends TestCase
         self::assertSame(ExitCode::Ok, $this->runWithStreams($app, ['phrame', 'custom:ok-value'])['exitCode']);
     }
 
+    public function testHelpAndVersionWithJsonEmitValidationErrorEnvelopeAndNoAnsi(): void
+    {
+        $registry = $this->createSampleRegistry();
+
+        $defaultJsonCommand = new class implements CommandInterface {
+            public function name(): string
+            {
+                return 'custom:defaultjson';
+            }
+
+            public function description(): string
+            {
+                return 'Default JSON command';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [
+                    new OptionDefinition('json', 'j', 'Output JSON by default', acceptsValue: false, default: true),
+                ];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                $output->json(['ok' => true]);
+
+                return ExitCode::Ok;
+            }
+        };
+
+        $app = new CliApplication([
+            new OpListCommand($registry),
+            new OpDescribeCommand($registry),
+            $defaultJsonCommand,
+        ]);
+
+        $hadForceColor = array_key_exists('FORCE_COLOR', $_SERVER);
+        $previousForceColor = $hadForceColor ? $_SERVER['FORCE_COLOR'] : null;
+
+        try {
+            $_SERVER['FORCE_COLOR'] = '1';
+
+            $rejectedCases = [
+                ['phrame', 'op:list', '--help', '--json'],
+                ['phrame', 'op:list', '-h', '--json'],
+                ['phrame', '--help', '--json'],
+                ['phrame', '-h', '--json'],
+                ['phrame', 'help', 'op:list', '--json'],
+                ['phrame', 'help', '--json'],
+                ['phrame', '--version', '--json'],
+                ['phrame', '-V', '--json'],
+                ['phrame', 'op:list', '--version', '--json'],
+                ['phrame', 'custom:defaultjson', '--help', '--json'],
+                ['phrame', 'custom:defaultjson', '--help', '-j'],
+            ];
+
+            foreach ($rejectedCases as $argv) {
+                $res = $this->runWithStreams($app, $argv);
+                self::assertSame(ExitCode::ValidationError, $res['exitCode'], implode(' ', $argv));
+                self::assertSame('', $res['stderr'], implode(' ', $argv));
+                $decoded = $this->assertValidJsonWithoutAnsi($res['stdout']);
+                self::assertFalse($decoded['ok'], implode(' ', $argv));
+                self::assertSame(2, $decoded['exitCode'], implode(' ', $argv));
+                $error = $this->assertArrayItem($decoded, 'error');
+                self::assertSame('validation_error', $error['code'], implode(' ', $argv));
+                self::assertIsString($error['message'], implode(' ', $argv));
+                self::assertStringContainsString('--json', $error['message'], implode(' ', $argv));
+            }
+
+            // Human-mode help and version remain intact (including on default: true json commands when --json is not passed)
+            $humanHelp = $this->runWithStreams($app, ['phrame', 'help', 'op:list']);
+            self::assertSame(ExitCode::Ok, $humanHelp['exitCode']);
+            self::assertStringContainsString('op:list', $humanHelp['stdout']);
+
+            $humanVersion = $this->runWithStreams($app, ['phrame', '--version']);
+            self::assertSame(ExitCode::Ok, $humanVersion['exitCode']);
+            self::assertStringContainsString('PhrameCMS', $humanVersion['stdout']);
+
+            $defaultJsonHelp = $this->runWithStreams($app, ['phrame', 'custom:defaultjson', '--help']);
+            self::assertSame(ExitCode::Ok, $defaultJsonHelp['exitCode']);
+            self::assertStringContainsString('custom:defaultjson', $defaultJsonHelp['stdout']);
+
+            $defaultJsonVersion = $this->runWithStreams($app, ['phrame', 'custom:defaultjson', '--version']);
+            self::assertSame(ExitCode::Ok, $defaultJsonVersion['exitCode']);
+            self::assertStringContainsString('PhrameCMS', $defaultJsonVersion['stdout']);
+
+            // '--help' and '--version' after '--' are positional arguments, not global flags
+            $helpAfterDoubleDash = $this->runWithStreams($app, ['phrame', 'op:describe', '--json', '--', '--help']);
+            self::assertSame(ExitCode::NotFound, $helpAfterDoubleDash['exitCode']);
+            $helpAfterDashDecoded = $this->assertValidJsonWithoutAnsi($helpAfterDoubleDash['stdout']);
+            self::assertSame('not_found', $this->assertArrayItem($helpAfterDashDecoded, 'error')['code']);
+
+            $versionAfterDoubleDash = $this->runWithStreams($app, ['phrame', 'op:describe', '--json', '--', '--version']);
+            self::assertSame(ExitCode::NotFound, $versionAfterDoubleDash['exitCode']);
+            $versionAfterDashDecoded = $this->assertValidJsonWithoutAnsi($versionAfterDoubleDash['stdout']);
+            self::assertSame('not_found', $this->assertArrayItem($versionAfterDashDecoded, 'error')['code']);
+        } finally {
+            if ($hadForceColor) {
+                $_SERVER['FORCE_COLOR'] = $previousForceColor;
+            } else {
+                unset($_SERVER['FORCE_COLOR']);
+            }
+        }
+    }
+
     /**
      * @param list<string> $argv
      *

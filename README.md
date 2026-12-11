@@ -57,6 +57,7 @@ Every command registered in `CliApplication` automatically receives the `--json`
 
 - Interactivity and ANSI formatting are disabled.
 - `stdout` contains strictly valid JSON with no stray banners or warnings.
+- Built-in human-only invocations (`--help`, `-h`, `help <command>`, `--version`, `-V`, `list`, and bare `phrame`) reject `--json` with `ExitCode::ValidationError` (`2`) and a structured JSON `validation_error` envelope instead of emitting plain text.
 - Uncaught exceptions and non-zero failures emit a structured JSON error envelope to `stdout`:
 
 ```json

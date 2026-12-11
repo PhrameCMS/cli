@@ -15,6 +15,8 @@ use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
 use RuntimeException;
 use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Command\HelpCommand;
 use Symfony\Component\Console\Exception\CommandNotFoundException;
 use Symfony\Component\Console\Exception\InvalidArgumentException as SymfonyInvalidArgumentException;
 use Symfony\Component\Console\Exception\InvalidOptionException;
@@ -74,7 +76,16 @@ final class CliApplication
     {
         $stdoutStream = self::resolveStream($stdout, 'php://stdout', 'stdout');
         $stderrStream = self::resolveStream($stderr, 'php://stderr', 'stderr');
-        $jsonMode = $this->resolveJsonMode($argv);
+        $input = new ArgvInput($argv);
+        $matchedCommand = $this->findMatchedCommand($argv);
+        $isVersionRequest = $input->hasParameterOption(['--version', '-V'], true);
+        $isHelpFlagRequest = $input->hasParameterOption(['--help', '-h'], true);
+        $isHelpCommandRequest = $matchedCommand instanceof HelpCommand;
+        $jsonMode = $this->resolveJsonMode(
+            $argv,
+            $matchedCommand,
+            $isVersionRequest || $isHelpFlagRequest,
+        );
 
         $consoleOutput = new StreamConsoleOutput(
             stdout: $stdoutStream,
@@ -85,9 +96,20 @@ final class CliApplication
         try {
             $this->application->setDefinition(clone $this->baseDefinition);
 
-            $input = new ArgvInput($argv);
             if ($jsonMode) {
                 $input->setInteractive(false);
+
+                if ($isVersionRequest) {
+                    throw new ValidationException('Option "--json" is not supported with "--version" / "-V".');
+                }
+
+                if ($isHelpFlagRequest) {
+                    throw new ValidationException('Option "--json" is not supported with "--help" / "-h".');
+                }
+
+                if ($isHelpCommandRequest) {
+                    throw new ValidationException('Option "--json" is not supported with the "help" command.');
+                }
             }
 
             $rawExitCode = $this->application->run($input, $consoleOutput);
@@ -193,20 +215,19 @@ final class CliApplication
     /**
      * @param list<string> $argv
      */
-    private function resolveJsonMode(array $argv): bool
+    private function resolveJsonMode(array $argv, ?Command $matchedCommand, bool $ignoreDefault): bool
     {
         $shortcut = null;
         $negatable = false;
         $default = false;
         $valueShortcuts = [];
 
-        $adapter = $this->findMatchedAdapter($argv);
-        if ($adapter !== null) {
-            $definition = $adapter->getNativeDefinition();
+        if ($matchedCommand instanceof SymfonyCommandAdapter) {
+            $definition = $matchedCommand->getNativeDefinition();
             $jsonOption = $definition->getOption('json');
             $shortcut = $jsonOption->getShortcut();
             $negatable = $jsonOption->isNegatable();
-            $default = (bool) $jsonOption->getDefault();
+            $default = $ignoreDefault ? false : (bool) $jsonOption->getDefault();
 
             foreach ($definition->getOptions() as $option) {
                 $optionShortcut = $option->getShortcut();
@@ -256,7 +277,7 @@ final class CliApplication
     /**
      * @param list<string> $argv
      */
-    private function findMatchedAdapter(array $argv): ?SymfonyCommandAdapter
+    private function findMatchedCommand(array $argv): ?Command
     {
         $probeInput = new ArgvInput($argv);
         try {
@@ -271,12 +292,10 @@ final class CliApplication
         }
 
         try {
-            $command = $this->application->find($commandName);
+            return $this->application->find($commandName);
         } catch (Throwable) {
             return null;
         }
-
-        return $command instanceof SymfonyCommandAdapter ? $command : null;
     }
 
     private static function mapExceptionToExitCode(Throwable $e): ExitCode
