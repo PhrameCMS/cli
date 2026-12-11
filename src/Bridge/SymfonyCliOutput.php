@@ -27,7 +27,7 @@ final readonly class SymfonyCliOutput implements CliOutputInterface
         $target = $this->errorOutput
             ?? ($this->output instanceof ConsoleOutputInterface ? $this->output->getErrorOutput() : $this->output);
 
-        $target->writeln($line, OutputInterface::OUTPUT_RAW);
+        $target->writeln($line, OutputInterface::OUTPUT_RAW | OutputInterface::VERBOSITY_QUIET);
     }
 
     /**
@@ -40,7 +40,7 @@ final readonly class SymfonyCliOutput implements CliOutputInterface
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE,
         );
 
-        $this->output->writeln($encoded, OutputInterface::OUTPUT_RAW);
+        $this->output->writeln($encoded, OutputInterface::OUTPUT_RAW | OutputInterface::VERBOSITY_QUIET);
     }
 
     /**

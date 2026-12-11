@@ -108,6 +108,32 @@ final class SymfonyCliOutputTest extends TestCase
         self::assertSame(['message' => "bad\u{FFFD}\u{FFFD}bytes"], $decoded);
     }
 
+    public function testErrorAndJsonEmitUnderQuietVerbosity(): void
+    {
+        $stdout = fopen('php://memory', 'r+b');
+        $stderr = fopen('php://memory', 'r+b');
+        self::assertIsResource($stdout);
+        self::assertIsResource($stderr);
+
+        $consoleOutput = new StreamConsoleOutput($stdout, $stderr, OutputInterface::VERBOSITY_QUIET, decorated: false);
+        $cliOutput = new SymfonyCliOutput($consoleOutput, jsonMode: true);
+
+        $cliOutput->writeln('suppressed-normal-line');
+        $cliOutput->error('visible-quiet-error');
+        $cliOutput->json(['ok' => true]);
+
+        rewind($stdout);
+        rewind($stderr);
+
+        $stdoutContent = stream_get_contents($stdout);
+        $stderrContent = stream_get_contents($stderr);
+        self::assertIsString($stdoutContent);
+        self::assertIsString($stderrContent);
+        self::assertStringNotContainsString('suppressed-normal-line', $stdoutContent);
+        self::assertSame(['ok' => true], json_decode($stdoutContent, true, 512, JSON_THROW_ON_ERROR));
+        self::assertSame("visible-quiet-error\n", $stderrContent);
+    }
+
     public function testTableRendersFormattedRows(): void
     {
         $stdout = fopen('php://memory', 'r+b');
