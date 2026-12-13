@@ -21,12 +21,15 @@ use PhrameCms\Cli\Output\CliOutputInterface;
 use PhrameCms\Core\Audit\InMemoryAuditLogger;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
+use PhrameCms\Core\Contract\LogContextStoreInterface;
+use PhrameCms\Core\Contract\LoggerChannelFactoryInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
 use PhrameCms\Core\Contract\OperationInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Kernel;
+use PhrameCms\Core\Logging\AmbientLogContextStore;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\InMemoryIdempotencyStore;
 use PhrameCms\Core\Operation\OperationBus;
@@ -37,8 +40,11 @@ use PhrameCms\Core\Schema\JsonSchemaValidator;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
 use Psr\Container\ContainerInterface;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 use stdClass;
+use Stringable;
 
 final class CliApplicationTest extends TestCase
 {
@@ -1427,6 +1433,398 @@ final class CliApplicationTest extends TestCase
                 unset($_SERVER['FORCE_COLOR']);
             }
         }
+    }
+
+    public function testCommandExecutionScopesAmbientLogContextAndRestoresAfterSuccessAndFailure(): void
+    {
+        $logContext = new AmbientLogContextStore();
+        $observed = new stdClass();
+        $observed->snapshots = [];
+
+        $inspectCommand = new class ($logContext, $observed) implements CommandInterface {
+            public function __construct(
+                private LogContextStoreInterface $logContext,
+                private stdClass $observed,
+            ) {}
+
+            public function name(): string
+            {
+                return 'context:inspect';
+            }
+
+            public function description(): string
+            {
+                return 'Captures active ambient log context';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                /** @var list<array<string, string|int|float|bool>> $snapshots */
+                $snapshots = $this->observed->snapshots;
+                $snapshots[] = $this->logContext->all();
+                $this->observed->snapshots = $snapshots;
+
+                $this->logContext->set('transient', 'command-scope-only');
+
+                if ($output->isJsonMode()) {
+                    $output->json(['ok' => true]);
+                } else {
+                    $output->writeln('ok');
+                }
+
+                return ExitCode::Ok;
+            }
+        };
+
+        $failingCommand = new class ($logContext) implements CommandInterface {
+            public function __construct(
+                private LogContextStoreInterface $logContext,
+            ) {}
+
+            public function name(): string
+            {
+                return 'context:fail';
+            }
+
+            public function description(): string
+            {
+                return 'Mutates ambient context and throws';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                $this->logContext->set('transient_failure', 'must-not-leak');
+
+                throw new RuntimeException('Command failed after mutating ambient context');
+            }
+        };
+
+        $app = new CliApplication(
+            commands: [$inspectCommand, $failingCommand],
+            logContext: $logContext,
+        );
+
+        // Starting from empty context: scoped during execution, cleanly empty afterward
+        $firstRun = $this->runWithStreams($app, ['phrame', 'context:inspect', '--json']);
+        self::assertSame(ExitCode::Ok, $firstRun['exitCode']);
+        self::assertSame(['ok' => true], $this->assertValidJsonWithoutAnsi($firstRun['stdout']));
+        self::assertSame([], $logContext->all());
+
+        // Pre-existing outer context is preserved and restored after both success and exception
+        $logContext->set('outer', 'kept');
+        $logContext->set('transport', 'internal');
+
+        $secondRun = $this->runWithStreams($app, ['phrame', 'context:inspect']);
+        self::assertSame(ExitCode::Ok, $secondRun['exitCode']);
+        self::assertSame(['outer' => 'kept', 'transport' => 'internal'], $logContext->all());
+
+        $failedRun = $this->runWithStreams($app, ['phrame', 'context:fail', '--json']);
+        self::assertSame(ExitCode::RuntimeError, $failedRun['exitCode']);
+        self::assertSame(['outer' => 'kept', 'transport' => 'internal'], $logContext->all());
+
+        /** @var list<array<string, string|int|float|bool>> $snapshots */
+        $snapshots = $observed->snapshots;
+        self::assertCount(2, $snapshots);
+
+        self::assertSame('cli', $snapshots[0]['transport'] ?? null);
+        self::assertIsString($snapshots[0]['correlation_id'] ?? null);
+        self::assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $snapshots[0]['correlation_id']);
+        self::assertArrayNotHasKey('outer', $snapshots[0]);
+
+        self::assertSame('cli', $snapshots[1]['transport'] ?? null);
+        self::assertSame('kept', $snapshots[1]['outer'] ?? null);
+        self::assertIsString($snapshots[1]['correlation_id'] ?? null);
+        self::assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $snapshots[1]['correlation_id']);
+        self::assertNotSame($snapshots[0]['correlation_id'], $snapshots[1]['correlation_id']);
+    }
+
+    public function testUncaughtCommandExceptionsLogOnCliChannelWithoutCorruptingJsonStdout(): void
+    {
+        $logContext = new AmbientLogContextStore();
+        $logRecords = new stdClass();
+        $logRecords->entries = [];
+
+        $stderrLogSink = fopen('php://memory', 'r+b');
+        self::assertIsResource($stderrLogSink);
+
+        $loggerFactory = new class ($logContext, $logRecords, $stderrLogSink) implements LoggerChannelFactoryInterface {
+            /**
+             * @param resource $stderrLogSink
+             */
+            public function __construct(
+                private LogContextStoreInterface $logContext,
+                private stdClass $logRecords,
+                private mixed $stderrLogSink,
+            ) {}
+
+            public function channel(string $channel): LoggerInterface
+            {
+                $logContext = $this->logContext;
+                $logRecords = $this->logRecords;
+                $stderrLogSink = $this->stderrLogSink;
+
+                return new class ($channel, $logContext, $logRecords, $stderrLogSink) extends AbstractLogger {
+                    /**
+                     * @param resource $stderrLogSink
+                     */
+                    public function __construct(
+                        private string $channel,
+                        private LogContextStoreInterface $logContext,
+                        private stdClass $logRecords,
+                        private mixed $stderrLogSink,
+                    ) {}
+
+                    /**
+                     * @param array<mixed> $context
+                     */
+                    public function log($level, string|Stringable $message, array $context = []): void
+                    {
+                        $levelString = is_string($level) ? $level : get_debug_type($level);
+
+                        /** @var list<array{channel: string, level: string, message: string, context: array<mixed>, ambient: array<string, string|int|float|bool>}> $entries */
+                        $entries = $this->logRecords->entries;
+                        $entries[] = [
+                            'channel' => $this->channel,
+                            'level' => $levelString,
+                            'message' => (string) $message,
+                            'context' => $context,
+                            'ambient' => $this->logContext->all(),
+                        ];
+                        $this->logRecords->entries = $entries;
+
+                        fwrite($this->stderrLogSink, sprintf("[%s.%s] %s\n", $this->channel, $levelString, (string) $message));
+                    }
+                };
+            }
+        };
+
+        $runtimeException = new RuntimeException('Disk full while writing export');
+        $fatalError = new Error('Unexpected internal error');
+        $capturedCommandContext = new stdClass();
+        $capturedCommandContext->correlationIds = [];
+
+        $runtimeFailCommand = new class ($runtimeException, $logContext, $capturedCommandContext) implements CommandInterface {
+            public function __construct(
+                private RuntimeException $exception,
+                private LogContextStoreInterface $logContext,
+                private stdClass $capturedCommandContext,
+            ) {}
+
+            public function name(): string
+            {
+                return 'export:run';
+            }
+
+            public function description(): string
+            {
+                return 'Throws a RuntimeException';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                /** @var list<string> $ids */
+                $ids = $this->capturedCommandContext->correlationIds;
+                $correlationId = $this->logContext->all()['correlation_id'] ?? '';
+                $ids[] = is_string($correlationId) ? $correlationId : '';
+                $this->capturedCommandContext->correlationIds = $ids;
+
+                throw $this->exception;
+            }
+        };
+
+        $fatalFailCommand = new class ($fatalError, $logContext, $capturedCommandContext) implements CommandInterface {
+            public function __construct(
+                private Error $error,
+                private LogContextStoreInterface $logContext,
+                private stdClass $capturedCommandContext,
+            ) {}
+
+            public function name(): string
+            {
+                return 'export:fatal';
+            }
+
+            public function description(): string
+            {
+                return 'Throws an Error';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                /** @var list<string> $ids */
+                $ids = $this->capturedCommandContext->correlationIds;
+                $correlationId = $this->logContext->all()['correlation_id'] ?? '';
+                $ids[] = is_string($correlationId) ? $correlationId : '';
+                $this->capturedCommandContext->correlationIds = $ids;
+
+                throw $this->error;
+            }
+        };
+
+        $validationCommand = new class implements CommandInterface {
+            public function name(): string
+            {
+                return 'export:validate';
+            }
+
+            public function description(): string
+            {
+                return 'Throws a ValidationException';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                throw new ValidationException('Invalid export format');
+            }
+        };
+
+        $authCommand = new class implements CommandInterface {
+            public function name(): string
+            {
+                return 'export:secret';
+            }
+
+            public function description(): string
+            {
+                return 'Throws an AuthorizationException';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                throw AuthorizationException::denied('cli', 'export.run', ['export.read']);
+            }
+        };
+
+        $app = new CliApplication(
+            commands: [$runtimeFailCommand, $fatalFailCommand, $validationCommand, $authCommand],
+            loggerFactory: $loggerFactory,
+            logContext: $logContext,
+        );
+
+        // 1. Uncaught RuntimeException in human mode logs on 'cli' channel at error level
+        $humanResult = $this->runWithStreams($app, ['phrame', 'export:run']);
+        self::assertSame(ExitCode::RuntimeError, $humanResult['exitCode']);
+        self::assertSame('', $humanResult['stdout']);
+        self::assertStringContainsString('Error [1]: Disk full while writing export', $humanResult['stderr']);
+        self::assertSame([], $logContext->all());
+
+        // 2. Uncaught Error in --json mode logs on 'cli' channel while stdout stays strictly valid JSON
+        $stdout = fopen('php://memory', 'r+b');
+        self::assertIsResource($stdout);
+        $jsonExitCode = $app->run(['phrame', 'export:fatal', '--json'], $stdout, $stderrLogSink);
+        rewind($stdout);
+        $jsonStdout = (string) stream_get_contents($stdout);
+
+        self::assertSame(ExitCode::RuntimeError, $jsonExitCode);
+        $decoded = $this->assertValidJsonWithoutAnsi($jsonStdout);
+        self::assertFalse($decoded['ok']);
+        self::assertSame(1, $decoded['exitCode']);
+        $errorPayload = $this->assertArrayItem($decoded, 'error');
+        self::assertSame('runtime_error', $errorPayload['code']);
+        self::assertSame(Error::class, $errorPayload['type']);
+        self::assertSame('Unexpected internal error', $errorPayload['message']);
+        self::assertSame([], $logContext->all());
+
+        // 3. Expected CLI rejections (validation, authorization, not found) do not emit error logs
+        $validationResult = $this->runWithStreams($app, ['phrame', 'export:validate', '--json']);
+        self::assertSame(ExitCode::ValidationError, $validationResult['exitCode']);
+        $this->assertValidJsonWithoutAnsi($validationResult['stdout']);
+
+        $authResult = $this->runWithStreams($app, ['phrame', 'export:secret', '--json']);
+        self::assertSame(ExitCode::AuthorizationDenied, $authResult['exitCode']);
+        $this->assertValidJsonWithoutAnsi($authResult['stdout']);
+
+        $notFoundResult = $this->runWithStreams($app, ['phrame', 'missing:command', '--json']);
+        self::assertSame(ExitCode::NotFound, $notFoundResult['exitCode']);
+        $this->assertValidJsonWithoutAnsi($notFoundResult['stdout']);
+
+        /** @var list<array{channel: string, level: string, message: string, context: array<mixed>, ambient: array<string, string|int|float|bool>}> $entries */
+        $entries = $logRecords->entries;
+        self::assertCount(2, $entries);
+
+        /** @var list<string> $correlationIds */
+        $correlationIds = $capturedCommandContext->correlationIds;
+        self::assertCount(2, $correlationIds);
+
+        self::assertSame('cli', $entries[0]['channel']);
+        self::assertSame('error', $entries[0]['level']);
+        self::assertSame('Unhandled exception in CLI command.', $entries[0]['message']);
+        self::assertSame('export:run', $entries[0]['context']['command'] ?? null);
+        self::assertSame($runtimeException, $entries[0]['context']['exception'] ?? null);
+        self::assertSame('cli', $entries[0]['ambient']['transport'] ?? null);
+        self::assertSame($correlationIds[0], $entries[0]['ambient']['correlation_id'] ?? null);
+
+        self::assertSame('cli', $entries[1]['channel']);
+        self::assertSame('error', $entries[1]['level']);
+        self::assertSame('Unhandled exception in CLI command.', $entries[1]['message']);
+        self::assertSame('export:fatal', $entries[1]['context']['command'] ?? null);
+        self::assertSame($fatalError, $entries[1]['context']['exception'] ?? null);
+        self::assertSame('cli', $entries[1]['ambient']['transport'] ?? null);
+        self::assertSame($correlationIds[1], $entries[1]['ambient']['correlation_id'] ?? null);
+
+        rewind($stderrLogSink);
+        $sinkContent = (string) stream_get_contents($stderrLogSink);
+        self::assertStringContainsString('[cli.error] Unhandled exception in CLI command.', $sinkContent);
     }
 
     /**
