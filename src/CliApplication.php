@@ -10,9 +10,12 @@ use PhrameCms\Cli\Bridge\StreamConsoleOutput;
 use PhrameCms\Cli\Bridge\SymfonyCliOutput;
 use PhrameCms\Cli\Bridge\SymfonyCommandAdapter;
 use PhrameCms\Cli\Contract\CommandInterface;
+use PhrameCms\Core\Contract\LogContextStoreInterface;
+use PhrameCms\Core\Contract\LoggerChannelFactoryInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Symfony\Component\Console\Application;
 use Symfony\Component\Console\Command\Command;
@@ -29,6 +32,7 @@ use Throwable;
 final class CliApplication
 {
     public const string COMMAND_TAG = 'phrame.cli_command';
+    public const string LOG_CHANNEL = 'cli';
 
     private readonly Application $application;
 
@@ -41,6 +45,8 @@ final class CliApplication
         iterable $commands = [],
         string $name = 'PhrameCMS',
         string $version = '0.2.0',
+        private readonly ?LoggerChannelFactoryInterface $loggerFactory = null,
+        private readonly ?LogContextStoreInterface $logContext = null,
     ) {
         $this->application = new Application($name, $version);
         $this->application->setAutoExit(false);
@@ -76,6 +82,25 @@ final class CliApplication
     {
         $stdoutStream = self::resolveStream($stdout, 'php://stdout', 'stdout');
         $stderrStream = self::resolveStream($stderr, 'php://stderr', 'stderr');
+        $execute = fn(): ExitCode => $this->executeRun($argv, $stdoutStream, $stderrStream);
+
+        if ($this->logContext === null) {
+            return $execute();
+        }
+
+        return $this->logContext->with([
+            'transport' => 'cli',
+            'correlation_id' => self::generateCorrelationId(),
+        ], $execute);
+    }
+
+    /**
+     * @param list<string> $argv
+     * @param resource $stdoutStream
+     * @param resource $stderrStream
+     */
+    private function executeRun(array $argv, mixed $stdoutStream, mixed $stderrStream): ExitCode
+    {
         $input = new ArgvInput($argv);
         $matchedCommand = $this->findMatchedCommand($argv);
         $isVersionRequest = $input->hasParameterOption(['--version', '-V'], true);
@@ -132,6 +157,13 @@ final class CliApplication
         } catch (Throwable $e) {
             $exitCode = self::mapExceptionToExitCode($e);
 
+            if ($exitCode === ExitCode::RuntimeError) {
+                $this->cliLogger()?->error('Unhandled exception in CLI command.', [
+                    'command' => $matchedCommand?->getName(),
+                    'exception' => $e,
+                ]);
+            }
+
             if ($jsonMode) {
                 $consoleOutput->setDecorated(false);
                 $cliOutput = new SymfonyCliOutput($consoleOutput, true);
@@ -158,6 +190,16 @@ final class CliApplication
 
             return $exitCode;
         }
+    }
+
+    private function cliLogger(): ?LoggerInterface
+    {
+        return $this->loggerFactory?->channel(self::LOG_CHANNEL);
+    }
+
+    private static function generateCorrelationId(): string
+    {
+        return bin2hex(random_bytes(16));
     }
 
     private function assertNoReservedOptionCollisions(CommandInterface $command): void

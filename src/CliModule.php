@@ -10,6 +10,8 @@ use PhrameCms\Cli\Command\OpListCommand;
 use PhrameCms\Cli\Command\OpRunCommand;
 use PhrameCms\Cli\Contract\CommandInterface;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
+use PhrameCms\Core\Contract\LogContextStoreInterface;
+use PhrameCms\Core\Contract\LoggerChannelFactoryInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
 use PhrameCms\Core\Contract\TaggedContainerInterface;
 use PhrameCms\Core\Exception\CoreException;
@@ -85,7 +87,11 @@ final class CliModule implements ModuleInterface
                     $commands[] = $service;
                 }
 
-                return new CliApplication($commands);
+                return new CliApplication(
+                    commands: $commands,
+                    loggerFactory: self::resolveTypedService($container, LoggerChannelFactoryInterface::class),
+                    logContext: self::resolveTypedService($container, LogContextStoreInterface::class),
+                );
             },
         );
     }
