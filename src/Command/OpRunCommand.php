@@ -11,6 +11,7 @@ use PhrameCms\Cli\Input\ArgumentDefinition;
 use PhrameCms\Cli\Input\CliInput;
 use PhrameCms\Cli\Input\OptionDefinition;
 use PhrameCms\Cli\Output\CliOutputInterface;
+use PhrameCms\Core\Contract\LogContextStoreInterface;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
@@ -24,6 +25,7 @@ final readonly class OpRunCommand implements CommandInterface
 {
     public function __construct(
         private OperationBus $operationBus,
+        private ?LogContextStoreInterface $logContext = null,
     ) {}
 
     public function name(): string
@@ -117,7 +119,7 @@ final readonly class OpRunCommand implements CommandInterface
 
         $context = new ExecutionContext(
             actor: $actor,
-            correlationId: self::generateCorrelationId(),
+            correlationId: $this->resolveCorrelationId(),
             dryRun: $dryRun,
             idempotencyKey: $idempotencyKey,
         );
@@ -275,6 +277,17 @@ final readonly class OpRunCommand implements CommandInterface
             message: $message,
             previous: $previous,
         );
+    }
+
+    private function resolveCorrelationId(): string
+    {
+        $ambientCorrelationId = $this->logContext?->all()['correlation_id'] ?? null;
+
+        if (is_string($ambientCorrelationId) && trim($ambientCorrelationId) !== '') {
+            return $ambientCorrelationId;
+        }
+
+        return self::generateCorrelationId();
     }
 
     private static function generateCorrelationId(): string

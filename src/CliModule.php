@@ -64,7 +64,8 @@ final class CliModule implements ModuleInterface
         $builder->singleton(
             OpRunCommand::class,
             static fn(TaggedContainerInterface $container): OpRunCommand => new OpRunCommand(
-                self::resolveTypedService($container, OperationBus::class),
+                operationBus: self::resolveTypedService($container, OperationBus::class),
+                logContext: self::resolveTypedService($container, LogContextStoreInterface::class),
             ),
             [CliApplication::COMMAND_TAG],
         );
