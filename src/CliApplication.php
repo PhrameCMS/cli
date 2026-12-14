@@ -144,7 +144,7 @@ final class CliApplication
                 $consoleOutput->setDecorated(false);
                 (new SymfonyCliOutput($consoleOutput, true))->json([
                     'ok' => false,
-                    'exitCode' => $exitCode->value,
+                    'exit_code' => $exitCode->value,
                     'error' => [
                         'code' => self::errorCodeLabel($exitCode),
                         'type' => 'cli_error',
@@ -173,7 +173,7 @@ final class CliApplication
                 } catch (JsonException) {
                     $cliOutput->json([
                         'ok' => false,
-                        'exitCode' => $exitCode->value,
+                        'exit_code' => $exitCode->value,
                         'error' => [
                             'code' => self::errorCodeLabel($exitCode),
                             'type' => $e::class,
@@ -368,7 +368,7 @@ final class CliApplication
     /**
      * @return array{
      *     ok: false,
-     *     exitCode: int,
+     *     exit_code: int,
      *     error: array<string, mixed>,
      * }
      */
@@ -381,16 +381,22 @@ final class CliApplication
         ];
 
         if ($e instanceof ValidationException) {
-            $error['validation'] = $e->toArray();
+            $validation = $e->toArray();
+            if (array_key_exists('errorsByPath', $validation)) {
+                $validation['errors_by_path'] ??= $validation['errorsByPath'];
+                unset($validation['errorsByPath']);
+            }
+
+            $error['validation'] = $validation;
         }
 
         if ($e instanceof AuthorizationException) {
-            $error['requiredPermissions'] = $e->requiredPermissions();
+            $error['required_permissions'] = $e->requiredPermissions();
         }
 
         return [
             'ok' => false,
-            'exitCode' => $exitCode->value,
+            'exit_code' => $exitCode->value,
             'error' => $error,
         ];
     }

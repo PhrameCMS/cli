@@ -133,12 +133,12 @@ final readonly class OpRunCommand implements CommandInterface
         $payload = [
             'ok' => true,
             'operation' => $operationName,
-            'dryRun' => $result->dryRun,
+            'dry_run' => $result->dryRun,
             'target' => $result->target,
             'data' => $result->data,
             'diff' => $result->diff,
-            'beforeHash' => $result->beforeHash,
-            'afterHash' => $result->afterHash,
+            'before_hash' => $result->beforeHash,
+            'after_hash' => $result->afterHash,
             'meta' => $result->meta,
         ];
 

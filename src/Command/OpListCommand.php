@@ -54,9 +54,9 @@ final readonly class OpListCommand implements CommandInterface
             $operations[] = [
                 'name' => $meta->name,
                 'description' => $meta->description,
-                'requiredPermissions' => $meta->requiredPermissions,
-                'mutatesState' => $meta->mutatesState,
-                'supportsDryRun' => $meta->supportsDryRun,
+                'required_permissions' => $meta->requiredPermissions,
+                'mutates_state' => $meta->mutatesState,
+                'supports_dry_run' => $meta->supportsDryRun,
             ];
             $rows[] = [
                 $meta->name,

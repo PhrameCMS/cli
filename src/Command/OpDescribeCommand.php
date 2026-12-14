@@ -63,11 +63,11 @@ final readonly class OpDescribeCommand implements CommandInterface
         $payload = [
             'name' => $metadata->name,
             'description' => $metadata->description,
-            'requiredPermissions' => $metadata->requiredPermissions,
-            'mutatesState' => $metadata->mutatesState,
-            'supportsDryRun' => $metadata->supportsDryRun,
-            'inputSchema' => $metadata->inputSchema,
-            'outputSchema' => $metadata->outputSchema,
+            'required_permissions' => $metadata->requiredPermissions,
+            'mutates_state' => $metadata->mutatesState,
+            'supports_dry_run' => $metadata->supportsDryRun,
+            'input_schema' => $metadata->inputSchema,
+            'output_schema' => $metadata->outputSchema,
         ];
 
         if ($output->isJsonMode()) {

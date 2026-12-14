@@ -103,7 +103,10 @@ final class CliModuleTest extends TestCase
 
                         public function execute(array $input, ExecutionContext $context): OperationResult
                         {
-                            return new OperationResult(data: ['pong' => 'ok', 'dryRun' => $context->dryRun]);
+                            return new OperationResult(
+                                data: ['pong' => 'ok', 'dryRun' => $context->dryRun],
+                                dryRun: $context->dryRun,
+                            );
                         }
                     },
                     [OperationRegistry::OPERATION_TAG],
@@ -157,6 +160,7 @@ final class CliModuleTest extends TestCase
         self::assertIsArray($opListDecoded);
         self::assertIsArray($opListDecoded[0] ?? null);
         self::assertSame('system.ping', $opListDecoded[0]['name']);
+        self::assertTrue($opListDecoded[0]['supports_dry_run']);
 
         $opDescribeStdout = fopen('php://memory', 'r+b');
         self::assertIsResource($opDescribeStdout);
@@ -165,6 +169,9 @@ final class CliModuleTest extends TestCase
         $opDescribeDecoded = json_decode((string) stream_get_contents($opDescribeStdout), true, 512, JSON_THROW_ON_ERROR);
         self::assertIsArray($opDescribeDecoded);
         self::assertSame('system.ping', $opDescribeDecoded['name']);
+        self::assertTrue($opDescribeDecoded['supports_dry_run']);
+        self::assertArrayHasKey('input_schema', $opDescribeDecoded);
+        self::assertArrayHasKey('output_schema', $opDescribeDecoded);
 
         // Built-in op:run executes the auto-discovered operation
         $opStdout = fopen('php://memory', 'r+b');
@@ -173,6 +180,7 @@ final class CliModuleTest extends TestCase
         rewind($opStdout);
         $opDecoded = json_decode((string) stream_get_contents($opStdout), true, 512, JSON_THROW_ON_ERROR);
         self::assertIsArray($opDecoded);
+        self::assertTrue($opDecoded['dry_run']);
         self::assertSame(['pong' => 'ok', 'dryRun' => true], $opDecoded['data']);
     }
 
@@ -392,7 +400,7 @@ final class CliModuleTest extends TestCase
         $decodedFail = json_decode((string) stream_get_contents($stdoutFail), true, 512, JSON_THROW_ON_ERROR);
         self::assertIsArray($decodedFail);
         self::assertFalse($decodedFail['ok']);
-        self::assertSame(1, $decodedFail['exitCode']);
+        self::assertSame(1, $decodedFail['exit_code']);
 
         /** @var list<array{channel: string, level: string, message: string, context: array<mixed>, ambient: array<string, string|int|float|bool>}> $entries */
         $entries = $records->entries;
@@ -609,7 +617,7 @@ final class CliModuleTest extends TestCase
         $decodedFail = json_decode((string) stream_get_contents($stdoutFail), true, 512, JSON_THROW_ON_ERROR);
         self::assertIsArray($decodedFail);
         self::assertFalse($decodedFail['ok']);
-        self::assertSame(1, $decodedFail['exitCode']);
+        self::assertSame(1, $decodedFail['exit_code']);
 
         /** @var list<string> $observedContextIds */
         $observedContextIds = $state->observedContextCorrelationIds;

@@ -17,7 +17,7 @@ Structured, JSON-capable command-line module for **PhrameCMS**, built equally fo
 | Command | Description |
 | :--- | :--- |
 | `modules:list` | List booted PhrameCMS modules in resolved dependency order (`name`, `dependencies`, `class`). |
-| `op:list` | List all registered Core Operations (`name`, `description`, `requiredPermissions`, `mutatesState`, `supportsDryRun`). |
+| `op:list` | List all registered Core Operations (`name`, `description`, `required_permissions`, `mutates_state`, `supports_dry_run`). |
 | `op:describe <operation>` | Print full metadata, required permissions, dry-run support, and input/output JSON Schemas for a registered Core Operation. |
 | `op:run <operation> [options]` | Execute any registered Core or custom Operation through Core's `OperationBus`. |
 
@@ -63,7 +63,7 @@ Every command registered in `CliApplication` automatically receives the `--json`
 ```json
 {
   "ok": false,
-  "exitCode": 2,
+  "exit_code": 2,
   "error": {
     "code": "validation_error",
     "type": "PhrameCms\\Core\\Exception\\ValidationException",
@@ -77,7 +77,7 @@ Every command registered in `CliApplication` automatically receives the `--json`
           "keyword": "cli"
         }
       ],
-      "errorsByPath": {
+      "errors_by_path": {
         "input": ["Operation input JSON must decode to a JSON object."]
       }
     }
@@ -85,7 +85,7 @@ Every command registered in `CliApplication` automatically receives the `--json`
 }
 ```
 
-For `AuthorizationException`, `error.requiredPermissions` is included. Without `--json`, exceptions are written to `stderr` as `Error [<code>]: <message>`.
+For `AuthorizationException`, `error.required_permissions` is included. Without `--json`, exceptions are written to `stderr` as `Error [<code>]: <message>`.
 
 ### Deterministic Exit Codes (`PhrameCms\Cli\ExitCode`)
 
