@@ -17,8 +17,8 @@ Structured, JSON-capable command-line module for **PhrameCMS**, built equally fo
 | Command | Description |
 | :--- | :--- |
 | `modules:list` | List booted PhrameCMS modules in resolved dependency order (`name`, `dependencies`, `class`). |
-| `op:list` | List all registered Core Operations (`name`, `description`, `required_permissions`, `mutates_state`, `supports_dry_run`). |
-| `op:describe <operation>` | Print full metadata, required permissions, dry-run support, and input/output JSON Schemas for a registered Core Operation. |
+| `op:list` | List all registered Core Operations (`name`, `description`, `required_permissions`, `mutates_state`, `supports_dry_run`, `supports_idempotency_replay`). |
+| `op:describe <operation>` | Print full metadata, required permissions, dry-run and idempotency-replay support, and input/output JSON Schemas for a registered Core Operation. |
 | `op:run <operation> [options]` | Execute any registered Core or custom Operation through Core's `OperationBus`. |
 
 ### `op:run` Options

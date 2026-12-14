@@ -66,6 +66,7 @@ final readonly class OpDescribeCommand implements CommandInterface
             'required_permissions' => $metadata->requiredPermissions,
             'mutates_state' => $metadata->mutatesState,
             'supports_dry_run' => $metadata->supportsDryRun,
+            'supports_idempotency_replay' => $metadata->supportsIdempotencyReplay,
             'input_schema' => $metadata->inputSchema,
             'output_schema' => $metadata->outputSchema,
         ];
@@ -84,6 +85,7 @@ final readonly class OpDescribeCommand implements CommandInterface
         ));
         $output->writeln(sprintf('Mutates State: %s', $metadata->mutatesState ? 'yes' : 'no'));
         $output->writeln(sprintf('Supports Dry Run: %s', $metadata->supportsDryRun ? 'yes' : 'no'));
+        $output->writeln(sprintf('Supports Idempotency Replay: %s', $metadata->supportsIdempotencyReplay ? 'yes' : 'no'));
         $output->writeln('Input Schema:');
         $output->writeln(json_encode(
             $metadata->inputSchema,

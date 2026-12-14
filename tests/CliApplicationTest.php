@@ -155,9 +155,11 @@ final class CliApplicationTest extends TestCase
         self::assertSame('Create content', $firstOp['description']);
         self::assertTrue($firstOp['mutates_state']);
         self::assertTrue($firstOp['supports_dry_run']);
+        self::assertTrue($firstOp['supports_idempotency_replay']);
         self::assertSame(['content:write'], $firstOp['required_permissions']);
         self::assertArrayNotHasKey('mutatesState', $firstOp);
         self::assertArrayNotHasKey('supportsDryRun', $firstOp);
+        self::assertArrayNotHasKey('supportsIdempotencyReplay', $firstOp);
         self::assertArrayNotHasKey('requiredPermissions', $firstOp);
 
         $describeHuman = $this->runWithStreams($app, ['phrame', 'op:describe', 'content.create']);
@@ -167,6 +169,7 @@ final class CliApplicationTest extends TestCase
         self::assertStringContainsString('Required Permissions: content:write', $describeHuman['stdout']);
         self::assertStringContainsString('Mutates State: yes', $describeHuman['stdout']);
         self::assertStringContainsString('Supports Dry Run: yes', $describeHuman['stdout']);
+        self::assertStringContainsString('Supports Idempotency Replay: yes', $describeHuman['stdout']);
         self::assertStringContainsString("Input Schema:\n{", $describeHuman['stdout']);
         self::assertStringContainsString("Output Schema:\n{", $describeHuman['stdout']);
         self::assertStringContainsString('https://example.com/title', $describeHuman['stdout']);
@@ -176,6 +179,7 @@ final class CliApplicationTest extends TestCase
         self::assertStringContainsString('Required Permissions: none', $describePublicHuman['stdout']);
         self::assertStringContainsString('Mutates State: no', $describePublicHuman['stdout']);
         self::assertStringContainsString('Supports Dry Run: no', $describePublicHuman['stdout']);
+        self::assertStringContainsString('Supports Idempotency Replay: yes', $describePublicHuman['stdout']);
 
         $describeJson = $this->runWithStreams($app, ['phrame', 'op:describe', 'content.create', '--json']);
         self::assertSame(ExitCode::Ok, $describeJson['exitCode']);
@@ -186,11 +190,13 @@ final class CliApplicationTest extends TestCase
         self::assertArrayHasKey('input_schema', $describeDecoded);
         self::assertArrayHasKey('output_schema', $describeDecoded);
         self::assertTrue($describeDecoded['supports_dry_run']);
+        self::assertTrue($describeDecoded['supports_idempotency_replay']);
         self::assertTrue($describeDecoded['mutates_state']);
         self::assertArrayNotHasKey('requiredPermissions', $describeDecoded);
         self::assertArrayNotHasKey('inputSchema', $describeDecoded);
         self::assertArrayNotHasKey('outputSchema', $describeDecoded);
         self::assertArrayNotHasKey('supportsDryRun', $describeDecoded);
+        self::assertArrayNotHasKey('supportsIdempotencyReplay', $describeDecoded);
         self::assertArrayNotHasKey('mutatesState', $describeDecoded);
 
         $missingHuman = $this->runWithStreams($app, ['phrame', 'op:describe', 'missing.op']);

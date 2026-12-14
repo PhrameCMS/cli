@@ -59,6 +59,26 @@ final class OpListCommandTest extends TestCase
                     return new OperationResult();
                 }
             },
+            new class implements OperationInterface {
+                public function metadata(): OperationMetadata
+                {
+                    return new OperationMetadata(
+                        name: 'user.create',
+                        description: 'Create human user',
+                        inputSchema: ['type' => 'object'],
+                        outputSchema: ['type' => 'object'],
+                        requiredPermissions: ['user.create'],
+                        mutatesState: true,
+                        supportsDryRun: true,
+                        supportsIdempotencyReplay: false,
+                    );
+                }
+
+                public function execute(array $input, ExecutionContext $context): OperationResult
+                {
+                    return new OperationResult();
+                }
+            },
         ]);
 
         $state = new stdClass();
@@ -77,6 +97,7 @@ final class OpListCommandTest extends TestCase
                 'required_permissions' => ['content:write'],
                 'mutates_state' => true,
                 'supports_dry_run' => true,
+                'supports_idempotency_replay' => true,
             ],
             [
                 'name' => 'system.ping',
@@ -84,6 +105,15 @@ final class OpListCommandTest extends TestCase
                 'required_permissions' => [],
                 'mutates_state' => false,
                 'supports_dry_run' => false,
+                'supports_idempotency_replay' => true,
+            ],
+            [
+                'name' => 'user.create',
+                'description' => 'Create human user',
+                'required_permissions' => ['user.create'],
+                'mutates_state' => true,
+                'supports_dry_run' => true,
+                'supports_idempotency_replay' => false,
             ],
         ], $state->json);
     }
