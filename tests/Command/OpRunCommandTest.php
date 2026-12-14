@@ -141,6 +141,96 @@ final class OpRunCommandTest extends TestCase
         self::assertCount(5, array_unique($contextIds));
     }
 
+    public function testJsonEnvelopeUsesStrictSnakeCaseKeys(): void
+    {
+        $registry = new OperationRegistry([
+            new class implements OperationInterface {
+                public function metadata(): OperationMetadata
+                {
+                    return new OperationMetadata(
+                        name: 'config.set',
+                        description: 'Update configuration value',
+                        inputSchema: ['type' => 'object'],
+                        outputSchema: ['type' => 'object'],
+                        mutatesState: true,
+                        supportsDryRun: true,
+                    );
+                }
+
+                public function execute(array $input, ExecutionContext $context): OperationResult
+                {
+                    return new OperationResult(
+                        data: ['updated' => true],
+                        dryRun: $context->dryRun,
+                        diff: ['site_name' => ['from' => 'Old', 'to' => 'New']],
+                        beforeHash: 'sha256:before',
+                        afterHash: 'sha256:after',
+                        target: 'system.site',
+                        meta: ['source' => 'cli'],
+                    );
+                }
+            },
+        ]);
+
+        $bus = new OperationBus(
+            registry: $registry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new class implements AuditLoggerInterface {
+                public function record(AuditRecord $record): void {}
+            },
+        );
+
+        $capturedPayload = new stdClass();
+        $capturedPayload->value = null;
+
+        $output = new class ($capturedPayload) implements CliOutputInterface {
+            public function __construct(
+                private stdClass $capturedPayload,
+            ) {}
+
+            public function writeln(string $line): void {}
+
+            public function error(string $line): void {}
+
+            public function json(array $payload): void
+            {
+                $this->capturedPayload->value = $payload;
+            }
+
+            public function table(array $headers, array $rows): void {}
+
+            public function isJsonMode(): bool
+            {
+                return true;
+            }
+        };
+
+        $command = new OpRunCommand($bus);
+        $exitCode = $command->execute(
+            new CliInput(
+                command: 'op:run',
+                arguments: ['operation' => 'config.set'],
+                options: ['dry-run' => true],
+                jsonMode: true,
+            ),
+            $output,
+        );
+
+        self::assertSame(ExitCode::Ok, $exitCode);
+        self::assertSame([
+            'ok' => true,
+            'operation' => 'config.set',
+            'dry_run' => true,
+            'target' => 'system.site',
+            'data' => ['updated' => true],
+            'diff' => ['site_name' => ['from' => 'Old', 'to' => 'New']],
+            'before_hash' => 'sha256:before',
+            'after_hash' => 'sha256:after',
+            'meta' => ['source' => 'cli'],
+        ], $capturedPayload->value);
+    }
+
     /**
      * @return array{0: OperationBus, 1: stdClass}
      */

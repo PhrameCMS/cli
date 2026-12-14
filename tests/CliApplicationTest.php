@@ -153,9 +153,12 @@ final class CliApplicationTest extends TestCase
         $firstOp = $this->assertArrayItem($listDecoded, 0);
         self::assertSame('content.create', $firstOp['name']);
         self::assertSame('Create content', $firstOp['description']);
-        self::assertTrue($firstOp['mutatesState']);
-        self::assertTrue($firstOp['supportsDryRun']);
-        self::assertSame(['content:write'], $firstOp['requiredPermissions']);
+        self::assertTrue($firstOp['mutates_state']);
+        self::assertTrue($firstOp['supports_dry_run']);
+        self::assertSame(['content:write'], $firstOp['required_permissions']);
+        self::assertArrayNotHasKey('mutatesState', $firstOp);
+        self::assertArrayNotHasKey('supportsDryRun', $firstOp);
+        self::assertArrayNotHasKey('requiredPermissions', $firstOp);
 
         $describeHuman = $this->runWithStreams($app, ['phrame', 'op:describe', 'content.create']);
         self::assertSame(ExitCode::Ok, $describeHuman['exitCode']);
@@ -179,11 +182,16 @@ final class CliApplicationTest extends TestCase
         $describeDecoded = $this->assertValidJsonWithoutAnsi($describeJson['stdout']);
         self::assertSame('content.create', $describeDecoded['name']);
         self::assertSame('Create content', $describeDecoded['description']);
-        self::assertSame(['content:write'], $describeDecoded['requiredPermissions']);
-        self::assertArrayHasKey('inputSchema', $describeDecoded);
-        self::assertArrayHasKey('outputSchema', $describeDecoded);
-        self::assertTrue($describeDecoded['supportsDryRun']);
-        self::assertTrue($describeDecoded['mutatesState']);
+        self::assertSame(['content:write'], $describeDecoded['required_permissions']);
+        self::assertArrayHasKey('input_schema', $describeDecoded);
+        self::assertArrayHasKey('output_schema', $describeDecoded);
+        self::assertTrue($describeDecoded['supports_dry_run']);
+        self::assertTrue($describeDecoded['mutates_state']);
+        self::assertArrayNotHasKey('requiredPermissions', $describeDecoded);
+        self::assertArrayNotHasKey('inputSchema', $describeDecoded);
+        self::assertArrayNotHasKey('outputSchema', $describeDecoded);
+        self::assertArrayNotHasKey('supportsDryRun', $describeDecoded);
+        self::assertArrayNotHasKey('mutatesState', $describeDecoded);
 
         $missingHuman = $this->runWithStreams($app, ['phrame', 'op:describe', 'missing.op']);
         self::assertSame(ExitCode::NotFound, $missingHuman['exitCode']);
@@ -193,7 +201,8 @@ final class CliApplicationTest extends TestCase
         self::assertSame(ExitCode::NotFound, $missingJson['exitCode']);
         $missingDecoded = $this->assertValidJsonWithoutAnsi($missingJson['stdout']);
         self::assertFalse($missingDecoded['ok']);
-        self::assertSame(4, $missingDecoded['exitCode']);
+        self::assertSame(4, $missingDecoded['exit_code']);
+        self::assertArrayNotHasKey('exitCode', $missingDecoded);
         self::assertSame('not_found', $this->assertArrayItem($missingDecoded, 'error')['code']);
     }
 
@@ -297,13 +306,16 @@ final class CliApplicationTest extends TestCase
         $decodedDryRun = $this->assertValidJsonWithoutAnsi($dryRun['stdout']);
         self::assertTrue($decodedDryRun['ok']);
         self::assertSame('content.create', $decodedDryRun['operation']);
-        self::assertTrue($decodedDryRun['dryRun']);
+        self::assertTrue($decodedDryRun['dry_run']);
         self::assertSame('content:42', $decodedDryRun['target']);
         self::assertSame(['id' => 42, 'title' => 'Hello World'], $decodedDryRun['data']);
         self::assertNotNull($decodedDryRun['diff']);
-        self::assertArrayHasKey('beforeHash', $decodedDryRun);
-        self::assertArrayHasKey('afterHash', $decodedDryRun);
+        self::assertArrayHasKey('before_hash', $decodedDryRun);
+        self::assertArrayHasKey('after_hash', $decodedDryRun);
         self::assertArrayHasKey('meta', $decodedDryRun);
+        self::assertArrayNotHasKey('dryRun', $decodedDryRun);
+        self::assertArrayNotHasKey('beforeHash', $decodedDryRun);
+        self::assertArrayNotHasKey('afterHash', $decodedDryRun);
 
         /** @var list<ExecutionContext> $capturedContexts */
         $capturedContexts = $recorder->contexts;
@@ -445,7 +457,8 @@ final class CliApplicationTest extends TestCase
         self::assertContains($namespaceInJson['exitCode'], [ExitCode::RuntimeError, ExitCode::ValidationError]);
         $nsDecoded = $this->assertValidJsonWithoutAnsi($namespaceInJson['stdout']);
         self::assertFalse($nsDecoded['ok']);
-        self::assertSame($namespaceInJson['exitCode']->value, $nsDecoded['exitCode']);
+        self::assertSame($namespaceInJson['exitCode']->value, $nsDecoded['exit_code']);
+        self::assertArrayNotHasKey('exitCode', $nsDecoded);
         $nsError = $this->assertArrayItem($nsDecoded, 'error');
         self::assertIsString($nsError['code'] ?? null);
         self::assertIsString($nsError['message'] ?? null);
@@ -483,7 +496,8 @@ final class CliApplicationTest extends TestCase
         self::assertSame(ExitCode::RuntimeError, $silentFailRes['exitCode']);
         $silentDecoded = $this->assertValidJsonWithoutAnsi($silentFailRes['stdout']);
         self::assertFalse($silentDecoded['ok']);
-        self::assertSame(1, $silentDecoded['exitCode']);
+        self::assertSame(1, $silentDecoded['exit_code']);
+        self::assertArrayNotHasKey('exitCode', $silentDecoded);
         $silentError = $this->assertArrayItem($silentDecoded, 'error');
         self::assertSame('runtime_error', $silentError['code']);
         self::assertSame('cli_error', $silentError['type']);
@@ -574,10 +588,13 @@ final class CliApplicationTest extends TestCase
         self::assertSame(ExitCode::ValidationError, $schemaErr['exitCode']);
         $schemaDecoded = $this->assertValidJsonWithoutAnsi($schemaErr['stdout']);
         self::assertFalse($schemaDecoded['ok']);
-        self::assertSame(2, $schemaDecoded['exitCode']);
+        self::assertSame(2, $schemaDecoded['exit_code']);
+        self::assertArrayNotHasKey('exitCode', $schemaDecoded);
         $schemaErrorObj = $this->assertArrayItem($schemaDecoded, 'error');
         self::assertSame('validation_error', $schemaErrorObj['code']);
-        self::assertArrayHasKey('validation', $schemaErrorObj);
+        $validationObj = $this->assertArrayItem($schemaErrorObj, 'validation');
+        self::assertArrayHasKey('errors_by_path', $validationObj);
+        self::assertArrayNotHasKey('errorsByPath', $validationObj);
 
         // ExitCode 2: bad CLI option (Symfony runtime/option parsing error)
         $badOptHuman = $this->runWithStreams($app, ['phrame', 'op:list', '--nonexistent-flag']);
@@ -589,7 +606,7 @@ final class CliApplicationTest extends TestCase
         self::assertSame(ExitCode::ValidationError, $badOptJson['exitCode']);
         $badOptDecoded = $this->assertValidJsonWithoutAnsi($badOptJson['stdout']);
         self::assertFalse($badOptDecoded['ok']);
-        self::assertSame(2, $badOptDecoded['exitCode']);
+        self::assertSame(2, $badOptDecoded['exit_code']);
 
         // ExitCode 2: invalid JSON input / invalid actor type / mutually exclusive options
         $badJsonInput = $this->runWithStreams($app, ['phrame', 'op:run', 'content.create', '--input={invalid', '--json']);
@@ -621,22 +638,24 @@ final class CliApplicationTest extends TestCase
         self::assertSame(ExitCode::AuthorizationDenied, $authJson['exitCode']);
         $authDecoded = $this->assertValidJsonWithoutAnsi($authJson['stdout']);
         self::assertFalse($authDecoded['ok']);
-        self::assertSame(3, $authDecoded['exitCode']);
+        self::assertSame(3, $authDecoded['exit_code']);
+        self::assertArrayNotHasKey('exitCode', $authDecoded);
         $authErrorObj = $this->assertArrayItem($authDecoded, 'error');
         self::assertSame('authorization_denied', $authErrorObj['code']);
-        self::assertSame(['content:delete'], $authErrorObj['requiredPermissions']);
+        self::assertSame(['content:delete'], $authErrorObj['required_permissions']);
+        self::assertArrayNotHasKey('requiredPermissions', $authErrorObj);
 
         // ExitCode 4: unknown operation & unknown CLI command
         $unknownOp = $this->runWithStreams($app, ['phrame', 'op:run', 'unknown.op', '--json']);
         self::assertSame(ExitCode::NotFound, $unknownOp['exitCode']);
         $unknownOpDecoded = $this->assertValidJsonWithoutAnsi($unknownOp['stdout']);
-        self::assertSame(4, $unknownOpDecoded['exitCode']);
+        self::assertSame(4, $unknownOpDecoded['exit_code']);
         self::assertSame('not_found', $this->assertArrayItem($unknownOpDecoded, 'error')['code']);
 
         $unknownCmd = $this->runWithStreams($app, ['phrame', 'does:not:exist', '--json']);
         self::assertSame(ExitCode::NotFound, $unknownCmd['exitCode']);
         $unknownCmdDecoded = $this->assertValidJsonWithoutAnsi($unknownCmd['stdout']);
-        self::assertSame(4, $unknownCmdDecoded['exitCode']);
+        self::assertSame(4, $unknownCmdDecoded['exit_code']);
         self::assertSame('not_found', $this->assertArrayItem($unknownCmdDecoded, 'error')['code']);
 
         // ExitCode 1: runtime exception
@@ -648,7 +667,7 @@ final class CliApplicationTest extends TestCase
         self::assertSame(ExitCode::RuntimeError, $runtimeJson['exitCode']);
         $runtimeDecoded = $this->assertValidJsonWithoutAnsi($runtimeJson['stdout']);
         self::assertFalse($runtimeDecoded['ok']);
-        self::assertSame(1, $runtimeDecoded['exitCode']);
+        self::assertSame(1, $runtimeDecoded['exit_code']);
         self::assertSame('runtime_error', $this->assertArrayItem($runtimeDecoded, 'error')['code']);
     }
 
@@ -664,7 +683,7 @@ final class CliApplicationTest extends TestCase
         self::assertSame('', $typoJson['stderr']);
         $decoded = $this->assertValidJsonWithoutAnsi($typoJson['stdout']);
         self::assertFalse($decoded['ok']);
-        self::assertSame(4, $decoded['exitCode']);
+        self::assertSame(4, $decoded['exit_code']);
         $error = $this->assertArrayItem($decoded, 'error');
         self::assertSame('not_found', $error['code']);
         self::assertIsString($error['message']);
@@ -794,9 +813,9 @@ final class CliApplicationTest extends TestCase
                         return [
                             'message' => $this->getMessage(),
                             'errors' => [],
-                            'errorsByPath' => [],
-                            'nonFinite' => INF,
-                            'notANumber' => NAN,
+                            'errors_by_path' => [],
+                            'non_finite' => INF,
+                            'not_a_number' => NAN,
                         ];
                     }
                 };
@@ -814,7 +833,7 @@ final class CliApplicationTest extends TestCase
         self::assertSame('', $describeInvalidUtf8['stderr']);
         $describeDecoded = $this->assertValidJsonWithoutAnsi($describeInvalidUtf8['stdout']);
         self::assertFalse($describeDecoded['ok']);
-        self::assertSame(4, $describeDecoded['exitCode']);
+        self::assertSame(4, $describeDecoded['exit_code']);
         $describeErr = $this->assertArrayItem($describeDecoded, 'error');
         self::assertSame('not_found', $describeErr['code']);
         self::assertIsString($describeErr['message']);
@@ -825,7 +844,7 @@ final class CliApplicationTest extends TestCase
         self::assertSame('', $unknownCmdInvalidUtf8['stderr']);
         $unknownCmdDecoded = $this->assertValidJsonWithoutAnsi($unknownCmdInvalidUtf8['stdout']);
         self::assertFalse($unknownCmdDecoded['ok']);
-        self::assertSame(4, $unknownCmdDecoded['exitCode']);
+        self::assertSame(4, $unknownCmdDecoded['exit_code']);
         $unknownCmdErr = $this->assertArrayItem($unknownCmdDecoded, 'error');
         self::assertSame('not_found', $unknownCmdErr['code']);
         self::assertIsString($unknownCmdErr['message']);
@@ -842,7 +861,7 @@ final class CliApplicationTest extends TestCase
         self::assertSame('', $invalidActorTypeUtf8['stderr']);
         $actorTypeDecoded = $this->assertValidJsonWithoutAnsi($invalidActorTypeUtf8['stdout']);
         self::assertFalse($actorTypeDecoded['ok']);
-        self::assertSame(2, $actorTypeDecoded['exitCode']);
+        self::assertSame(2, $actorTypeDecoded['exit_code']);
         $actorTypeErr = $this->assertArrayItem($actorTypeDecoded, 'error');
         self::assertSame('validation_error', $actorTypeErr['code']);
         self::assertIsString($actorTypeErr['message']);
@@ -859,7 +878,7 @@ final class CliApplicationTest extends TestCase
         self::assertSame('', $invalidInputFileUtf8['stderr']);
         $inputFileDecoded = $this->assertValidJsonWithoutAnsi($invalidInputFileUtf8['stdout']);
         self::assertFalse($inputFileDecoded['ok']);
-        self::assertSame(2, $inputFileDecoded['exitCode']);
+        self::assertSame(2, $inputFileDecoded['exit_code']);
         $inputFileErr = $this->assertArrayItem($inputFileDecoded, 'error');
         self::assertSame('validation_error', $inputFileErr['code']);
         self::assertIsString($inputFileErr['message']);
@@ -870,7 +889,8 @@ final class CliApplicationTest extends TestCase
         self::assertSame('', $fallbackJson['stderr']);
         $fallbackDecoded = $this->assertValidJsonWithoutAnsi($fallbackJson['stdout']);
         self::assertFalse($fallbackDecoded['ok']);
-        self::assertSame(2, $fallbackDecoded['exitCode']);
+        self::assertSame(2, $fallbackDecoded['exit_code']);
+        self::assertArrayNotHasKey('exitCode', $fallbackDecoded);
         $fallbackErr = $this->assertArrayItem($fallbackDecoded, 'error');
         self::assertSame('validation_error', $fallbackErr['code']);
         self::assertIsString($fallbackErr['type']);
@@ -986,7 +1006,7 @@ final class CliApplicationTest extends TestCase
         self::assertSame('', $bareJson['stderr']);
         $bareJsonDecoded = $this->assertValidJsonWithoutAnsi($bareJson['stdout']);
         self::assertFalse($bareJsonDecoded['ok']);
-        self::assertSame(2, $bareJsonDecoded['exitCode']);
+        self::assertSame(2, $bareJsonDecoded['exit_code']);
 
         // Subsequent commands with required positional 'operation' argument must still succeed
         $describeAfterJson = $this->runWithStreams($app, ['phrame', 'op:describe', 'system.info']);
@@ -1034,7 +1054,7 @@ final class CliApplicationTest extends TestCase
             self::assertSame('', $quietJsonErr['stderr']);
             $quietErrDecoded = $this->assertValidJsonWithoutAnsi($quietJsonErr['stdout']);
             self::assertFalse($quietErrDecoded['ok']);
-            self::assertSame(4, $quietErrDecoded['exitCode']);
+            self::assertSame(4, $quietErrDecoded['exit_code']);
 
             // SHELL_VERBOSITY=-1 behaves identically for human errors and --json success/failure
             putenv('SHELL_VERBOSITY=-1');
@@ -1064,7 +1084,7 @@ final class CliApplicationTest extends TestCase
             self::assertSame('', $envJsonErr['stderr']);
             $envErrDecoded = $this->assertValidJsonWithoutAnsi($envJsonErr['stdout']);
             self::assertFalse($envErrDecoded['ok']);
-            self::assertSame(4, $envErrDecoded['exitCode']);
+            self::assertSame(4, $envErrDecoded['exit_code']);
         } finally {
             if ($previousGetenv === false) {
                 putenv('SHELL_VERBOSITY');
@@ -1210,7 +1230,7 @@ final class CliApplicationTest extends TestCase
             self::assertSame('', $shortFail['stderr']);
             $shortFailDecoded = $this->assertValidJsonWithoutAnsi($shortFail['stdout']);
             self::assertFalse($shortFailDecoded['ok']);
-            self::assertSame(1, $shortFailDecoded['exitCode']);
+            self::assertSame(1, $shortFailDecoded['exit_code']);
             $shortFailErr = $this->assertArrayItem($shortFailDecoded, 'error');
             self::assertSame('runtime_error', $shortFailErr['code']);
             self::assertSame('Short json boom', $shortFailErr['message']);
@@ -1242,7 +1262,7 @@ final class CliApplicationTest extends TestCase
             self::assertSame('', $noJsonAfterDoubleDash['stderr']);
             $noJsonAfterDashDecoded = $this->assertValidJsonWithoutAnsi($noJsonAfterDoubleDash['stdout']);
             self::assertFalse($noJsonAfterDashDecoded['ok']);
-            self::assertSame(2, $noJsonAfterDashDecoded['exitCode']);
+            self::assertSame(2, $noJsonAfterDashDecoded['exit_code']);
         } finally {
             if ($hadForceColor) {
                 $_SERVER['FORCE_COLOR'] = $previousForceColor;
@@ -1387,7 +1407,7 @@ final class CliApplicationTest extends TestCase
                 self::assertSame('', $res['stderr'], implode(' ', $argv));
                 $decoded = $this->assertValidJsonWithoutAnsi($res['stdout']);
                 self::assertFalse($decoded['ok'], implode(' ', $argv));
-                self::assertSame(2, $decoded['exitCode'], implode(' ', $argv));
+                self::assertSame(2, $decoded['exit_code'], implode(' ', $argv));
                 $error = $this->assertArrayItem($decoded, 'error');
                 self::assertSame('validation_error', $error['code'], implode(' ', $argv));
                 self::assertIsString($error['message'], implode(' ', $argv));
@@ -1778,7 +1798,7 @@ final class CliApplicationTest extends TestCase
         self::assertSame(ExitCode::RuntimeError, $jsonExitCode);
         $decoded = $this->assertValidJsonWithoutAnsi($jsonStdout);
         self::assertFalse($decoded['ok']);
-        self::assertSame(1, $decoded['exitCode']);
+        self::assertSame(1, $decoded['exit_code']);
         $errorPayload = $this->assertArrayItem($decoded, 'error');
         self::assertSame('runtime_error', $errorPayload['code']);
         self::assertSame(Error::class, $errorPayload['type']);
@@ -1825,6 +1845,117 @@ final class CliApplicationTest extends TestCase
         rewind($stderrLogSink);
         $sinkContent = (string) stream_get_contents($stderrLogSink);
         self::assertStringContainsString('[cli.error] Unhandled exception in CLI command.', $sinkContent);
+    }
+
+    public function testValidationErrorEnvelopeAlwaysEmitsSnakeCaseErrorsByPath(): void
+    {
+        $makeCommand = static fn(string $name, ValidationException $exception): CommandInterface => new class ($name, $exception) implements CommandInterface {
+            public function __construct(
+                private string $commandName,
+                private ValidationException $exception,
+            ) {}
+
+            public function name(): string
+            {
+                return $this->commandName;
+            }
+
+            public function description(): string
+            {
+                return 'Throws a ValidationException';
+            }
+
+            public function arguments(): array
+            {
+                return [];
+            }
+
+            public function options(): array
+            {
+                return [];
+            }
+
+            public function execute(CliInput $input, CliOutputInterface $output): ExitCode
+            {
+                throw $this->exception;
+            }
+        };
+
+        $snakeCaseException = new class ('Snake case validation error') extends ValidationException {
+            /**
+             * @return array<string, mixed>
+             */
+            public function toArray(): array
+            {
+                return [
+                    'message' => $this->getMessage(),
+                    'errors' => [['path' => 'title', 'message' => 'Required', 'keyword' => 'required']],
+                    'errors_by_path' => ['title' => ['Required']],
+                ];
+            }
+        };
+
+        $legacyCamelCaseException = new class ('Legacy camelCase validation error') extends ValidationException {
+            /**
+             * @return array<string, mixed>
+             */
+            public function toArray(): array
+            {
+                return [
+                    'message' => $this->getMessage(),
+                    'errors' => [['path' => 'slug', 'message' => 'Invalid slug', 'keyword' => 'pattern']],
+                    'errorsByPath' => ['slug' => ['Invalid slug']],
+                ];
+            }
+        };
+
+        $bothKeysException = new class ('Both keys validation error') extends ValidationException {
+            /**
+             * @return array<string, mixed>
+             */
+            public function toArray(): array
+            {
+                return [
+                    'message' => $this->getMessage(),
+                    'errors' => [['path' => 'name', 'message' => 'Canonical wins', 'keyword' => 'required']],
+                    'errors_by_path' => ['name' => ['Canonical wins']],
+                    'errorsByPath' => ['name' => ['Legacy ignored']],
+                ];
+            }
+        };
+
+        $app = new CliApplication([
+            $makeCommand('val:snake', $snakeCaseException),
+            $makeCommand('val:legacy', $legacyCamelCaseException),
+            $makeCommand('val:both', $bothKeysException),
+        ]);
+
+        // 1. Canonical core#34 snake_case payload passes through unchanged
+        $snakeRes = $this->runWithStreams($app, ['phrame', 'val:snake', '--json']);
+        self::assertSame(ExitCode::ValidationError, $snakeRes['exitCode']);
+        $snakeDecoded = $this->assertValidJsonWithoutAnsi($snakeRes['stdout']);
+        self::assertFalse($snakeDecoded['ok']);
+        self::assertSame(2, $snakeDecoded['exit_code']);
+        self::assertArrayNotHasKey('exitCode', $snakeDecoded);
+        $snakeValidation = $this->assertArrayItem($this->assertArrayItem($snakeDecoded, 'error'), 'validation');
+        self::assertSame(['title' => ['Required']], $snakeValidation['errors_by_path']);
+        self::assertArrayNotHasKey('errorsByPath', $snakeValidation);
+
+        // 2. Legacy core 0.3.1/0.3.2 camelCase payload is normalized to snake_case
+        $legacyRes = $this->runWithStreams($app, ['phrame', 'val:legacy', '--json']);
+        self::assertSame(ExitCode::ValidationError, $legacyRes['exitCode']);
+        $legacyDecoded = $this->assertValidJsonWithoutAnsi($legacyRes['stdout']);
+        $legacyValidation = $this->assertArrayItem($this->assertArrayItem($legacyDecoded, 'error'), 'validation');
+        self::assertSame(['slug' => ['Invalid slug']], $legacyValidation['errors_by_path']);
+        self::assertArrayNotHasKey('errorsByPath', $legacyValidation);
+
+        // 3. When both keys exist, canonical errors_by_path is preserved and errorsByPath is removed
+        $bothRes = $this->runWithStreams($app, ['phrame', 'val:both', '--json']);
+        self::assertSame(ExitCode::ValidationError, $bothRes['exitCode']);
+        $bothDecoded = $this->assertValidJsonWithoutAnsi($bothRes['stdout']);
+        $bothValidation = $this->assertArrayItem($this->assertArrayItem($bothDecoded, 'error'), 'validation');
+        self::assertSame(['name' => ['Canonical wins']], $bothValidation['errors_by_path']);
+        self::assertArrayNotHasKey('errorsByPath', $bothValidation);
     }
 
     /**
