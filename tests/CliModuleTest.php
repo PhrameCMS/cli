@@ -161,6 +161,7 @@ final class CliModuleTest extends TestCase
         self::assertIsArray($opListDecoded[0] ?? null);
         self::assertSame('system.ping', $opListDecoded[0]['name']);
         self::assertTrue($opListDecoded[0]['supports_dry_run']);
+        self::assertTrue($opListDecoded[0]['supports_idempotency_replay']);
 
         $opDescribeStdout = fopen('php://memory', 'r+b');
         self::assertIsResource($opDescribeStdout);
@@ -170,6 +171,7 @@ final class CliModuleTest extends TestCase
         self::assertIsArray($opDescribeDecoded);
         self::assertSame('system.ping', $opDescribeDecoded['name']);
         self::assertTrue($opDescribeDecoded['supports_dry_run']);
+        self::assertTrue($opDescribeDecoded['supports_idempotency_replay']);
         self::assertArrayHasKey('input_schema', $opDescribeDecoded);
         self::assertArrayHasKey('output_schema', $opDescribeDecoded);
 
@@ -525,6 +527,7 @@ final class CliModuleTest extends TestCase
                                 description: 'Succeeds and captures ambient correlation ID',
                                 inputSchema: ['type' => 'object'],
                                 outputSchema: ['type' => 'object'],
+                                mutatesState: true,
                             );
                         }
 

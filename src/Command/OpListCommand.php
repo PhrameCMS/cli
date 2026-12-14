@@ -57,6 +57,7 @@ final readonly class OpListCommand implements CommandInterface
                 'required_permissions' => $meta->requiredPermissions,
                 'mutates_state' => $meta->mutatesState,
                 'supports_dry_run' => $meta->supportsDryRun,
+                'supports_idempotency_replay' => $meta->supportsIdempotencyReplay,
             ];
             $rows[] = [
                 $meta->name,

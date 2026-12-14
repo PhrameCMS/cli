@@ -253,6 +253,7 @@ final class OpRunCommandTest extends TestCase
                     description: 'Records ExecutionContext correlation ID',
                     inputSchema: ['type' => 'object'],
                     outputSchema: ['type' => 'object'],
+                    mutatesState: true,
                 );
             }
 

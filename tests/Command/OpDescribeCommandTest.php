@@ -83,9 +83,104 @@ final class OpDescribeCommandTest extends TestCase
             'required_permissions' => ['content:write'],
             'mutates_state' => true,
             'supports_dry_run' => true,
+            'supports_idempotency_replay' => true,
             'input_schema' => $inputSchema,
             'output_schema' => $outputSchema,
         ], $state->json);
+    }
+
+    public function testExposesSupportsIdempotencyReplayInJsonAndHumanOutput(): void
+    {
+        $registry = new OperationRegistry([
+            new class implements OperationInterface {
+                public function metadata(): OperationMetadata
+                {
+                    return new OperationMetadata(
+                        name: 'user.create',
+                        description: 'Create human user',
+                        inputSchema: ['type' => 'object'],
+                        outputSchema: ['type' => 'object'],
+                        requiredPermissions: ['user.create'],
+                        mutatesState: true,
+                        supportsDryRun: true,
+                        supportsIdempotencyReplay: false,
+                    );
+                }
+
+                public function execute(array $input, ExecutionContext $context): OperationResult
+                {
+                    return new OperationResult();
+                }
+            },
+            new class implements OperationInterface {
+                public function metadata(): OperationMetadata
+                {
+                    return new OperationMetadata(
+                        name: 'role.create',
+                        description: 'Create RBAC role',
+                        inputSchema: ['type' => 'object'],
+                        outputSchema: ['type' => 'object'],
+                        requiredPermissions: ['role.create'],
+                        mutatesState: true,
+                        supportsDryRun: true,
+                        supportsIdempotencyReplay: true,
+                    );
+                }
+
+                public function execute(array $input, ExecutionContext $context): OperationResult
+                {
+                    return new OperationResult();
+                }
+            },
+        ]);
+
+        $command = new OpDescribeCommand($registry);
+
+        $userJsonState = new stdClass();
+        $userJsonState->json = null;
+        self::assertSame(
+            ExitCode::Ok,
+            $command->execute(
+                new CliInput('op:describe', ['operation' => 'user.create'], jsonMode: true),
+                $this->createOutput(true, $userJsonState),
+            ),
+        );
+        self::assertIsArray($userJsonState->json);
+        self::assertFalse($userJsonState->json['supports_idempotency_replay']);
+
+        $userHumanState = new stdClass();
+        $userHumanState->lines = [];
+        self::assertSame(
+            ExitCode::Ok,
+            $command->execute(
+                new CliInput('op:describe', ['operation' => 'user.create'], jsonMode: false),
+                $this->createOutput(false, $userHumanState),
+            ),
+        );
+        self::assertContains('Supports Idempotency Replay: no', $userHumanState->lines);
+
+        $roleJsonState = new stdClass();
+        $roleJsonState->json = null;
+        self::assertSame(
+            ExitCode::Ok,
+            $command->execute(
+                new CliInput('op:describe', ['operation' => 'role.create'], jsonMode: true),
+                $this->createOutput(true, $roleJsonState),
+            ),
+        );
+        self::assertIsArray($roleJsonState->json);
+        self::assertTrue($roleJsonState->json['supports_idempotency_replay']);
+
+        $roleHumanState = new stdClass();
+        $roleHumanState->lines = [];
+        self::assertSame(
+            ExitCode::Ok,
+            $command->execute(
+                new CliInput('op:describe', ['operation' => 'role.create'], jsonMode: false),
+                $this->createOutput(false, $roleHumanState),
+            ),
+        );
+        self::assertContains('Supports Idempotency Replay: yes', $roleHumanState->lines);
     }
 
     public function testRejectsEmptyOperationNameAndThrowsForUnknownOperation(): void
